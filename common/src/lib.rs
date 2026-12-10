@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
@@ -40,20 +41,36 @@ where
     counts
 }
 
+/// Geeft `(sleutel, count)` terug, gesorteerd aflopend op `count` en bij gelijke counts oplopend op sleutel.
+pub fn sort_counts_desc<T>(counts: &BTreeMap<T, u32>) -> Vec<(T, u32)>
+where
+    T: Ord + Copy,
+{
+    let mut sorted: Vec<(T, u32)> = counts.iter().map(|(&k, &v)| (k, v)).collect();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    sorted
+}
+
 /// Print `(sleutel, count)` aflopend op `count` en bij gelijke counts oplopend op sleutel.
 pub fn log_counts_desc<T>(counts: &BTreeMap<T, u32>) -> io::Result<()>
 where
-    T: Ord + std::fmt::Display,
+    T: Ord + Copy + Display,
 {
-    let mut sorted: Vec<(&T, &u32)> = counts.iter().collect();
-    sorted.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
-
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
 
-    for (key, count) in sorted {
+    for (key, count) in sort_counts_desc(counts) {
         writeln!(out, "{key}: {count}")?;
     }
 
     out.flush()
+}
+
+/// Logt een willekeurig `(label, waarde)`-paar naar stdout.
+pub fn log_kv<K, V>(key: K, value: V) -> io::Result<()>
+where
+    K: Display,
+    V: Display,
+{
+    writeln!(io::stdout(), "{key}: {value}")
 }

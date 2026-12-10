@@ -5,3 +5,6 @@ https://adventofcode.com/
 In Rust
 
 With help from AI
+
+Om te runnen:
+cargo run -p day01 --bin part1
