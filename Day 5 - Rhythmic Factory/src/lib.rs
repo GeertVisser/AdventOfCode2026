@@ -131,3 +131,25 @@ mod tests {
         assert_eq!(op_bksp(0), 0);
     }
 }
+
+pub fn sum_all_reachable_4_digits(input: &str) -> u64 {
+    let buttons = parse_buttons(input);
+
+    let mut all_reached = HashSet::from([0_u64]);
+    let mut current_layer = vec![0_u64];
+
+    while !current_layer.is_empty() {
+        let mut next_layer = HashSet::new();
+        for &val in &current_layer {
+            for btn in &buttons {
+                let next_val = btn.press(val);
+                if next_val <= 9999 && all_reached.insert(next_val) {
+                    next_layer.insert(next_val);
+                }
+            }
+        }
+        current_layer = next_layer.into_iter().collect();
+    }
+
+    all_reached.iter().sum()
+}
