@@ -21,8 +21,9 @@ fn parse_coord(s: &str) -> Coord {
     }
 }
 
-pub fn parse_rules(input: &str) -> HashMap<String, Rule> {
-    let mut rules = HashMap::new();
+/// Parseert alle regels naar een lijst zodat dubbele en impliciete regels behouden blijven.
+pub fn parse_rules(input: &str) -> Vec<(String, Rule)> {
+    let mut rules = Vec::new();
 
     for line in input.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let (target, expr) = line.split_once(" is ").expect("Ongeldige regel");
@@ -44,76 +45,98 @@ pub fn parse_rules(input: &str) -> HashMap<String, Rule> {
             panic!("Onbekende regelvorm: {line}");
         };
 
-        rules.insert(target, rule);
+        rules.push((target, rule));
     }
 
     rules
 }
 
-/// Begint bij `target` (bijv. "SHOVEL") en berekent alleen de benodigde locaties
-/// via een iteratieve werkstapel + HashMap.
-pub fn resolve_target(target: &str, rules: &HashMap<String, Rule>) -> Coord {
+/// Lost iteratief en bidirectioneel alle coördinaten op met duidelijke voortgangslogging.
+pub fn resolve_target(target: &str, rules: &[(String, Rule)]) -> Coord {
     let mut map: HashMap<String, Coord> = HashMap::new();
-    let mut todo: Vec<&str> = vec![target];
 
-    while let Some(&current) = todo.last() {
-        if map.contains_key(current) {
-            todo.pop();
-            continue;
-        }
-
-        let rule = rules
-            .get(current)
-            .unwrap_or_else(|| panic!("Onbekende locatie: {current}"));
-
-        match rule {
-            Rule::At(coord) => {
-                map.insert(current.to_string(), *coord);
-                todo.pop();
-            }
-
-            Rule::Offset { dx, dy, from } => {
-                if let Some(&base) = map.get(from.as_str()) {
-                    map.insert(
-                        current.to_string(),
-                        Coord {
-                            x: base.x + dx,
-                            y: base.y + dy,
-                        },
-                    );
-                    todo.pop();
-                } else {
-                    todo.push(from.as_str());
-                }
-            }
-
-            Rule::Between(a, b) => {
-                let ca = map.get(a.as_str()).copied();
-                let cb = map.get(b.as_str()).copied();
-
-                match (ca, cb) {
-                    (Some(ca), Some(cb)) => {
-                        map.insert(
-                            current.to_string(),
-                            Coord {
-                                x: (ca.x + cb.x) / 2,
-                                y: (ca.y + cb.y) / 2,
-                            },
-                        );
-                        todo.pop();
-                    }
-                    _ => {
-                        if ca.is_none() {
-                            todo.push(a.as_str());
-                        }
-                        if cb.is_none() {
-                            todo.push(b.as_str());
-                        }
-                    }
-                }
+    // 1. Direct bekende 'is at x,y' locaties
+    for (name, rule) in rules {
+        if let Rule::At(coord) = rule {
+            if map.insert(name.clone(), *coord).is_none() {
+                println!("[Init] {name} = ({}, {})", coord.x, coord.y);
             }
         }
     }
 
-    map[target]
+    // 2. Propageer in beide richtingen tot 'target' bekend is
+    let mut round = 0;
+    loop {
+        if let Some(&ans) = map.get(target) {
+            println!("[Klaar na ronde {round}] {target} = ({}, {})", ans.x, ans.y);
+            return ans;
+        }
+
+        round += 1;
+        let mut progress = false;
+
+        for (name, rule) in rules {
+            match rule {
+                Rule::At(_) => {}
+
+                Rule::Offset { dx, dy, from } => {
+                    if !map.contains_key(name) {
+                        if let Some(&base) = map.get(from) {
+                            let c = Coord { x: base.x + dx, y: base.y + dy };
+                            println!("[Ronde {round}] {name} = ({}, {}) via offset van {from}", c.x, c.y);
+                            map.insert(name.clone(), c);
+                            progress = true;
+                        }
+                    } else if !map.contains_key(from) {
+                        let t = map[name];
+                        let c = Coord { x: t.x - dx, y: t.y - dy };
+                        println!("[Ronde {round}] {from} = ({}, {}) terugberekend uit {name}", c.x, c.y);
+                        map.insert(from.clone(), c);
+                        progress = true;
+                    }
+                }
+
+                Rule::Between(a, b) => {
+                    match (map.get(name).copied(), map.get(a).copied(), map.get(b).copied()) {
+                        (None, Some(ca), Some(cb)) => {
+                            let c = Coord { x: (ca.x + cb.x) / 2, y: (ca.y + cb.y) / 2 };
+                            println!("[Ronde {round}] {name} = ({}, {}) tussen {a} en {b}", c.x, c.y);
+                            map.insert(name.clone(), c);
+                            progress = true;
+                        }
+                        (Some(ct), Some(ca), None) => {
+                            let c = Coord { x: 2 * ct.x - ca.x, y: 2 * ct.y - ca.y };
+                            println!("[Ronde {round}] {b} = ({}, {}) terugberekend uit {name} en {a}", c.x, c.y);
+                            map.insert(b.clone(), c);
+                            progress = true;
+                        }
+                        (Some(ct), None, Some(cb)) => {
+                            let c = Coord { x: 2 * ct.x - cb.x, y: 2 * ct.y - cb.y };
+                            println!("[Ronde {round}] {a} = ({}, {}) terugberekend uit {name} en {b}", c.x, c.y);
+                            map.insert(a.clone(), c);
+                            progress = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        if !progress {
+            println!("\n--- Vastgelopen na ronde {round} ({} locaties bekend) ---", map.len());
+            for (name, rule) in rules {
+                let is_done = match rule {
+                    Rule::At(_) => true,
+                    Rule::Offset { from, .. } => map.contains_key(name) && map.contains_key(from),
+                    Rule::Between(a, b) => {
+                        map.contains_key(name) && map.contains_key(a) && map.contains_key(b)
+                    }
+                };
+                if !is_done {
+                    println!("Wachtend: {name} is {rule:?}");
+                }
+            }
+            panic!("'{target}' nog niet gevonden.");
+        }
+    }
 }
