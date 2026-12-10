@@ -1,19 +1,13 @@
 use common::{log_kv, read_trimmed};
-use day04::total_min_instructions;
+use day05::sum_reachable;
 use std::io;
 
 fn main() -> io::Result<()> {
-    let example = "\
-rgbrgbrgbr
-?rv
-o??v???y
-??bg?v??
-??b?????
-???";
-    assert_eq!(total_min_instructions(example), 16);
+    let example = "[9] [*9] [/2] [1->9] [oct] [bksp]";
+    assert_eq!(sum_reachable(example, 3), 4268);
 
     let program = read_trimmed("Day 5 - Rhythmic Factory/PuzzleInput.txt")?;
-    let answer = total_min_instructions(&program);
+    let answer = sum_reachable(&program, 3);
 
     log_kv("Part 1 resultaat", answer)
 }
