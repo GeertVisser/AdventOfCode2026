@@ -6,7 +6,7 @@ const TARGET_CHAR: char = '#';
 
 fn solve(input: &str) -> usize {
     let grid = Grid::from_input(input);
-    let squares = grid.find_all_squares(TARGET_CHAR);
+    let squares = grid.find_aligned_squares(TARGET_CHAR);
     squares.len()
 }
 

@@ -2,22 +2,24 @@
 pub struct Square {
     pub row: usize,
     pub col: usize,
-    pub size: usize, // dimensie: 1, 2, 3, ...
+    pub dr: usize, // verticale verplaatsing van de eerste zijde (>= 0)
+    pub dc: usize, // horizontale verplaatsing van de eerste zijde (> 0)
 }
 
 impl Square {
-    /// Geeft de 4 hoekpunten terug vanaf (row, col) met stapgrootte `size`.
-    pub fn corners(&self) -> [(usize, usize); 4] {
-        [
-            (self.row, self.col),                         // linksboven [0, 0]
-            (self.row, self.col + self.size),             // rechtsboven [0, d]
-            (self.row + self.size, self.col),             // linksonder [d, 0]
-            (self.row + self.size, self.col + self.size), // rechtsonder [d, d]
-        ]
-    }
+    /// Geeft de 4 hoekpunten terug (als `isize` omdat `col - dr` negatief kan uitvallen).
+    pub fn corners(&self) -> [(isize, isize); 4] {
+        let r = self.row as isize;
+        let c = self.col as isize;
+        let dr = self.dr as isize;
+        let dc = self.dc as isize;
 
-    pub fn area(&self) -> usize {
-        self.size * self.size
+        [
+            (r, c),                   // Hoek 1 (top / linksboven)
+            (r + dr, c + dc),         // Hoek 2 (rechts)
+            (r + dc, c - dr),         // Hoek 3 (links)
+            (r + dr + dc, c + dc - dr), // Hoek 4 (onder)
+        ]
     }
 }
 
@@ -41,19 +43,44 @@ impl Grid {
         Self { cells, rows, cols }
     }
 
-    /// Controleert of alle 4 hoekpunten van `sq` binnen de matrix liggen en gelijk zijn aan `target`.
-    pub fn is_valid_square(&self, sq: Square, target: char) -> bool {
-        if sq.row + sq.size >= self.rows || sq.col + sq.size >= self.cols {
+    fn is_target(&self, r: isize, c: isize, target: char) -> bool {
+        if r < 0 || c < 0 {
             return false;
         }
-
-        sq.corners()
-            .into_iter()
-            .all(|(r, c)| self.cells[r][c] == target)
+        let (r, c) = (r as usize, c as usize);
+        r < self.rows && c < self.cols && self.cells[r][c] == target
     }
 
-    /// Zoekt alle vierkanten waarvan de 4 hoekpunten het karakter `target` bevatten.
-    pub fn find_all_squares(&self, target: char) -> Vec<Square> {
+    pub fn is_valid_square(&self, sq: Square, target: char) -> bool {
+        sq.corners()
+            .into_iter()
+            .all(|(r, c)| self.is_target(r, c, target))
+    }
+
+    /// Part 1: alleen rechte vierkanten (dr = 0, dc = size).
+    pub fn find_aligned_squares(&self, target: char) -> Vec<Square> {
+        let mut found = Vec::new();
+
+        for r in 0..self.rows {
+            for c in 0..self.cols {
+                if self.cells[r][c] != target {
+                    continue;
+                }
+                let max_size = (self.rows - 1 - r).min(self.cols - 1 - c);
+                for size in 1..=max_size {
+                    let sq = Square { row: r, col: c, dr: 0, dc: size };
+                    if self.is_valid_square(sq, target) {
+                        found.push(sq);
+                    }
+                }
+            }
+        }
+
+        found
+    }
+
+    /// Part 2: alle vierkanten onder elke mogelijke rotatie (dr >= 0, dc > 0).
+    pub fn find_all_rotated_squares(&self, target: char) -> Vec<Square> {
         let mut found = Vec::new();
 
         for r in 0..self.rows {
@@ -62,12 +89,23 @@ impl Grid {
                     continue;
                 }
 
-                let max_size_here = (self.rows - 1 - r).min(self.cols - 1 - c);
+                // r + dr + dc < rows  =>  dr + dc <= rows - 1 - r
+                let max_span = self.rows - 1 - r;
 
-                for size in 1..=max_size_here {
-                    let sq = Square { row: r, col: c, size };
-                    if self.is_valid_square(sq, target) {
-                        found.push(sq);
+                for dr in 0..=max_span {
+                    // c - dr >= 0  =>  dr <= c
+                    if dr > c {
+                        break;
+                    }
+                    for dc in 1..=(max_span - dr) {
+                        // c + dc < cols
+                        if c + dc >= self.cols {
+                            break;
+                        }
+                        let sq = Square { row: r, col: c, dr, dc };
+                        if self.is_valid_square(sq, target) {
+                            found.push(sq);
+                        }
                     }
                 }
             }
