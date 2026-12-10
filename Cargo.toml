@@ -4,4 +4,5 @@ members = [
     "common",
     "Day 1 - Dusty Shed",
     "Day 2 - Fulminating Farmland",
+    "Day 3 - Foggy Forest",
 ]
