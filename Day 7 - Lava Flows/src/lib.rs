@@ -21,7 +21,6 @@ fn parse_coord(s: &str) -> Coord {
     }
 }
 
-/// Parseert alle regels naar een lijst zodat dubbele en impliciete regels behouden blijven.
 pub fn parse_rules(input: &str) -> Vec<(String, Rule)> {
     let mut rules = Vec::new();
 
@@ -51,92 +50,153 @@ pub fn parse_rules(input: &str) -> Vec<(String, Rule)> {
     rules
 }
 
-/// Lost iteratief en bidirectioneel alle coördinaten op met duidelijke voortgangslogging.
-pub fn resolve_target(target: &str, rules: &[(String, Rule)]) -> Coord {
-    let mut map: HashMap<String, Coord> = HashMap::new();
+fn gcd(mut a: i128, mut b: i128) -> i128 {
+    a = a.abs();
+    b = b.abs();
+    while b != 0 {
+        let t = b;
+        b = a % b;
+        a = t;
+    }
+    a
+}
 
-    // 1. Direct bekende 'is at x,y' locaties
-    for (name, rule) in rules {
-        if let Rule::At(coord) = rule {
-            if map.insert(name.clone(), *coord).is_none() {
-                println!("[Init] {name} = ({}, {})", coord.x, coord.y);
+fn simplify_row(row: &mut [i128]) {
+    let g = row.iter().copied().fold(0, gcd);
+    if g > 1 {
+        for v in row.iter_mut() {
+            *v /= g;
+        }
+    }
+    if let Some(&first_nz) = row.iter().find(|&&v| v != 0) {
+        if first_nz < 0 {
+            for v in row.iter_mut() {
+                *v = -*v;
+            }
+        }
+    }
+}
+
+/// Lost een 1D lineair vergelijkingssysteem (Ax = b) exact op met gehele Gauss-Jordan eliminatie
+/// en geeft de waarde van kolom `target_col` terug.
+fn solve_1d(mut matrix: Vec<Vec<i128>>, num_vars: usize, target_col: usize) -> i64 {
+    let m = matrix.len();
+    let mut pivot_row = 0;
+
+    for col in 0..num_vars {
+        let Some(sel) = (pivot_row..m).find(|&r| matrix[r][col] != 0) else {
+            continue;
+        };
+        matrix.swap(pivot_row, sel);
+        simplify_row(&mut matrix[pivot_row]);
+
+        let p_val = matrix[pivot_row][col];
+
+        for r in 0..m {
+            if r == pivot_row || matrix[r][col] == 0 {
+                continue;
+            }
+            let factor = matrix[r][col];
+            for c in 0..=num_vars {
+                matrix[r][c] = matrix[r][c] * p_val - matrix[pivot_row][c] * factor;
+            }
+            simplify_row(&mut matrix[r]);
+        }
+
+        pivot_row += 1;
+        if pivot_row == m {
+            break;
+        }
+    }
+
+    for row in &matrix {
+        if row[target_col] != 0 {
+            let other_nonzero = (0..num_vars).any(|c| c != target_col && row[c] != 0);
+            if !other_nonzero {
+                assert_eq!(
+                    row[num_vars] % row[target_col],
+                    0,
+                    "Geen gehele oplossing voor doelvariabele"
+                );
+                return (row[num_vars] / row[target_col]) as i64;
             }
         }
     }
 
-    // 2. Propageer in beide richtingen tot 'target' bekend is
-    let mut round = 0;
-    loop {
-        if let Some(&ans) = map.get(target) {
-            println!("[Klaar na ronde {round}] {target} = ({}, {})", ans.x, ans.y);
-            return ans;
+    panic!("Doelvariabele is onderbepaald (niet uniek op te lossen)");
+}
+
+/// Berekent de exacte `(x, y)`-coördinaten van `target` via Gauss-Jordan eliminatie.
+pub fn resolve_target(target: &str, rules: &[(String, Rule)]) -> Coord {
+    let mut ids: HashMap<String, usize> = HashMap::new();
+    let mut get_id = |name: &str| -> usize {
+        let next = ids.len();
+        *ids.entry(name.to_string()).or_insert(next)
+    };
+
+    for (name, rule) in rules {
+        get_id(name);
+        match rule {
+            Rule::At(_) => {}
+            Rule::Offset { from, .. } => {
+                get_id(from);
+            }
+            Rule::Between(a, b) => {
+                get_id(a);
+                get_id(b);
+            }
         }
+    }
 
-        round += 1;
-        let mut progress = false;
+    let target_col = *ids
+        .get(target)
+        .unwrap_or_else(|| panic!("Onbekende doellocatie: {target}"));
+    let n = ids.len();
 
-        for (name, rule) in rules {
-            match rule {
-                Rule::At(_) => {}
+    let mut mat_x = Vec::with_capacity(rules.len());
+    let mut mat_y = Vec::with_capacity(rules.len());
 
-                Rule::Offset { dx, dy, from } => {
-                    if !map.contains_key(name) {
-                        if let Some(&base) = map.get(from) {
-                            let c = Coord { x: base.x + dx, y: base.y + dy };
-                            println!("[Ronde {round}] {name} = ({}, {}) via offset van {from}", c.x, c.y);
-                            map.insert(name.clone(), c);
-                            progress = true;
-                        }
-                    } else if !map.contains_key(from) {
-                        let t = map[name];
-                        let c = Coord { x: t.x - dx, y: t.y - dy };
-                        println!("[Ronde {round}] {from} = ({}, {}) terugberekend uit {name}", c.x, c.y);
-                        map.insert(from.clone(), c);
-                        progress = true;
-                    }
-                }
+    for (name, rule) in rules {
+        let mut rx = vec![0i128; n + 1];
+        let mut ry = vec![0i128; n + 1];
+        let i_name = ids[name];
 
-                Rule::Between(a, b) => {
-                    match (map.get(name).copied(), map.get(a).copied(), map.get(b).copied()) {
-                        (None, Some(ca), Some(cb)) => {
-                            let c = Coord { x: (ca.x + cb.x) / 2, y: (ca.y + cb.y) / 2 };
-                            println!("[Ronde {round}] {name} = ({}, {}) tussen {a} en {b}", c.x, c.y);
-                            map.insert(name.clone(), c);
-                            progress = true;
-                        }
-                        (Some(ct), Some(ca), None) => {
-                            let c = Coord { x: 2 * ct.x - ca.x, y: 2 * ct.y - ca.y };
-                            println!("[Ronde {round}] {b} = ({}, {}) terugberekend uit {name} en {a}", c.x, c.y);
-                            map.insert(b.clone(), c);
-                            progress = true;
-                        }
-                        (Some(ct), None, Some(cb)) => {
-                            let c = Coord { x: 2 * ct.x - cb.x, y: 2 * ct.y - cb.y };
-                            println!("[Ronde {round}] {a} = ({}, {}) terugberekend uit {name} en {b}", c.x, c.y);
-                            map.insert(a.clone(), c);
-                            progress = true;
-                        }
-                        _ => {}
-                    }
-                }
+        match rule {
+            Rule::At(c) => {
+                rx[i_name] = 1;
+                rx[n] = c.x as i128;
+                ry[i_name] = 1;
+                ry[n] = c.y as i128;
+            }
+            Rule::Offset { dx, dy, from } => {
+                let i_from = ids[from];
+                rx[i_name] = 1;
+                rx[i_from] = -1;
+                rx[n] = *dx as i128;
+
+                ry[i_name] = 1;
+                ry[i_from] = -1;
+                ry[n] = *dy as i128;
+            }
+            Rule::Between(a, b) => {
+                let ia = ids[a];
+                let ib = ids[b];
+                rx[i_name] = 2;
+                rx[ia] = -1;
+                rx[ib] = -1;
+
+                ry[i_name] = 2;
+                ry[ia] = -1;
+                ry[ib] = -1;
             }
         }
 
-        if !progress {
-            println!("\n--- Vastgelopen na ronde {round} ({} locaties bekend) ---", map.len());
-            for (name, rule) in rules {
-                let is_done = match rule {
-                    Rule::At(_) => true,
-                    Rule::Offset { from, .. } => map.contains_key(name) && map.contains_key(from),
-                    Rule::Between(a, b) => {
-                        map.contains_key(name) && map.contains_key(a) && map.contains_key(b)
-                    }
-                };
-                if !is_done {
-                    println!("Wachtend: {name} is {rule:?}");
-                }
-            }
-            panic!("'{target}' nog niet gevonden.");
-        }
+        mat_x.push(rx);
+        mat_y.push(ry);
+    }
+
+    Coord {
+        x: solve_1d(mat_x, n, target_col),
+        y: solve_1d(mat_y, n, target_col),
     }
 }
