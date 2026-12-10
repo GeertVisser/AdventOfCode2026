@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::fs::File;
+use std::fs::{self, File}; // <-- fs toevoegen aan je bestaande import
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 use std::str::FromStr;
@@ -27,6 +27,15 @@ where
     }
 
     Ok(values)
+}
+
+/// Leest een bestand volledig in als een getrimde `String`.
+pub fn read_trimmed<P>(path: P) -> io::Result<String>
+where
+    P: AsRef<Path>,
+{
+    let content = fs::read_to_string(path)?;
+    Ok(content.trim().to_string())
 }
 
 /// Telt hoe vaak elke waarde voorkomt in een slice en geeft een gesorteerde `BTreeMap` terug.
@@ -74,3 +83,4 @@ where
 {
     writeln!(io::stdout(), "{key}: {value}")
 }
+
