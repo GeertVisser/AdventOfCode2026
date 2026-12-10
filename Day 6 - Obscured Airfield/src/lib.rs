@@ -1,155 +1,125 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fmt;
 
-pub fn op_append(val: u64, a: u64) -> u64 {
-    if val == 0 {
-        a
-    } else {
-        format!("{val}{a}").parse().unwrap()
+pub type Graph = HashMap<u32, HashSet<u32>>;
+
+pub fn parse_graph(input: &str) -> Graph {
+    let mut graph: Graph = HashMap::new();
+
+    for line in input.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let (from_str, to_list) = line.split_once('-').expect("Ongeldige regel");
+        let a: u32 = from_str.trim().parse().unwrap();
+
+        for b_str in to_list.split(',') {
+            let b: u32 = b_str.trim().parse().unwrap();
+            graph.entry(a).or_default().insert(b);
+            graph.entry(b).or_default().insert(a);
+        }
     }
+
+    graph
 }
 
-pub fn op_multiply(val: u64, a: u64) -> u64 {
-    val * a
+pub struct LightGrid {
+    pub cells: Vec<Vec<u32>>,
+    pub size: usize,
 }
 
-pub fn op_divide(val: u64, a: u64) -> u64 {
-    val / a
-}
+impl LightGrid {
+    /// Reconstrueert het volledige N x N rooster vanuit de ongerichte graaf.
+    pub fn from_graph(graph: &Graph) -> Self {
+        let total = graph.len();
+        let n = (total as f64).sqrt().round() as usize;
+        assert_eq!(n * n, total, "De graaf vormt geen vierkant rooster");
 
-pub fn op_replace(val: u64, from: u64, to: u64) -> u64 {
-    val.to_string()
-        .replace(&from.to_string(), &to.to_string())
-        .parse()
-        .unwrap_or(0)
-}
+        // Kies de hoek met het laagste ID als linksboven (0, 0) voor deterministische output
+        let top_left = *graph
+            .iter()
+            .filter(|(_, neighbors)| neighbors.len() == 2)
+            .map(|(id, _)| id)
+            .min()
+            .expect("Geen hoekpunt met 2 buren gevonden");
 
-pub fn op_oct(val: u64) -> u64 {
-    format!("{val:o}").parse().unwrap()
-}
+        let mut grid = vec![vec![0; n]; n];
+        let mut placed = HashSet::with_capacity(total);
 
-pub fn op_bksp(val: u64) -> u64 {
-    val / 10
-}
+        // 1. Linkerbovenhoek plaatsen
+        grid[0][0] = top_left;
+        placed.insert(top_left);
 
-#[derive(Debug, Clone, Copy)]
-pub enum Button {
-    Append(u64),
-    Multiply(u64),
-    Divide(u64),
-    Replace { from: u64, to: u64 },
-    Oct,
-    Bksp,
-}
+        // 2. Bovenste rij vullen (alleen rand-nodes met <= 3 buren)
+        let mut first_right: Vec<u32> = graph[&top_left].iter().copied().collect();
+        first_right.sort_unstable();
+        grid[0][1] = first_right[0];
+        placed.insert(first_right[0]);
 
-impl Button {
-    pub fn parse(token: &str) -> Self {
-        let inner = token
-            .trim()
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .trim();
+        for c in 2..n {
+            let prev = grid[0][c - 1];
+            let next = *graph[&prev]
+                .iter()
+                .find(|&&cand| !placed.contains(&cand) && graph[&cand].len() <= 3)
+                .expect("Kon bovenste rij niet verder vullen");
+            grid[0][c] = next;
+            placed.insert(next);
+        }
 
-        if inner == "oct" {
-            Self::Oct
-        } else if inner == "bksp" {
-            Self::Bksp
-        } else if let Some((a, b)) = inner.split_once("->") {
-            Self::Replace {
-                from: a.trim().parse().unwrap(),
-                to: b.trim().parse().unwrap(),
+        // 3. Elke volgende rij vullen: elk vakje (r, c) is de enige overgebleven buur van (r - 1, c)
+        for r in 1..n {
+            for c in 0..n {
+                let above = grid[r - 1][c];
+                let below = *graph[&above]
+                    .iter()
+                    .find(|&&cand| !placed.contains(&cand))
+                    .expect("Kon vakje onder bovenbuur niet vinden");
+                grid[r][c] = below;
+                placed.insert(below);
             }
-        } else if let Some(rest) = inner.strip_prefix('*') {
-            Self::Multiply(rest.trim().parse().unwrap())
-        } else if let Some(rest) = inner.strip_prefix('/') {
-            Self::Divide(rest.trim().parse().unwrap())
-        } else {
-            Self::Append(inner.parse().unwrap())
         }
+
+        Self { cells: grid, size: n }
     }
 
-    pub fn press(&self, val: u64) -> u64 {
-        match *self {
-            Button::Append(a) => op_append(val, a),
-            Button::Multiply(a) => op_multiply(val, a),
-            Button::Divide(a) => op_divide(val, a),
-            Button::Replace { from, to } => op_replace(val, from, to),
-            Button::Oct => op_oct(val),
-            Button::Bksp => op_bksp(val),
-        }
+    /// Geeft het ID van het middelste lampje (alleen gedefinieerd bij oneven N).
+    pub fn center(&self) -> u32 {
+        assert_eq!(self.size % 2, 1, "Roosterbreedte moet oneven zijn voor een midden");
+        let mid = self.size / 2;
+        self.cells[mid][mid]
     }
 }
 
-pub fn parse_buttons(input: &str) -> Vec<Button> {
-    input
-        .split(']')
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-        .map(Button::parse)
-        .collect()
-}
+/// Zorgt dat `println!("{grid}");` het rooster netjes uitgelijnd met verbindingslijntjes toont.
+impl fmt::Display for LightGrid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Bepaal de breedte van het grootste getal zodat kolommen netjes uitlijnen
+        let max_id = self
+            .cells
+            .iter()
+            .flatten()
+            .copied()
+            .max()
+            .unwrap_or(0);
+        let width = max_id.to_string().len();
 
-pub fn sum_reachable(input: &str, max_presses: usize) -> u64 {
-    let buttons = parse_buttons(input);
-
-    let mut all_reached = HashSet::from([0_u64]);
-    let mut current_layer = vec![0_u64];
-
-    for _step in 0..max_presses {
-        let mut next_layer = HashSet::new();
-        for &val in &current_layer {
-            for btn in &buttons {
-                let next_val = btn.press(val);
-                if all_reached.insert(next_val) {
-                    next_layer.insert(next_val);
+        for (r, row) in self.cells.iter().enumerate() {
+            for (c, &id) in row.iter().enumerate() {
+                if c > 0 {
+                    write!(f, " - ")?;
                 }
+                write!(f, "{id:>width$}")?;
             }
-        }
-        current_layer = next_layer.into_iter().collect();
-    }
+            writeln!(f)?;
 
-    all_reached.iter().sum()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_individual_operations() {
-        assert_eq!(op_append(0, 3), 3);
-        assert_eq!(op_append(3, 3), 33);
-        assert_eq!(op_multiply(0, 11), 0);
-        assert_eq!(op_multiply(123, 11), 1353);
-        assert_eq!(op_divide(118, 7), 16);
-        assert_eq!(op_divide(16, 7), 2);
-        assert_eq!(op_replace(101, 1, 8), 808);
-        assert_eq!(op_replace(0, 0, 8), 8);
-        assert_eq!(op_oct(123), 173);
-        assert_eq!(op_oct(173), 255);
-        assert_eq!(op_bksp(26), 2);
-        assert_eq!(op_bksp(2), 0);
-        assert_eq!(op_bksp(0), 0);
-    }
-}
-
-pub fn sum_all_reachable_4_digits(input: &str) -> u64 {
-    let buttons = parse_buttons(input);
-
-    let mut all_reached = HashSet::from([0_u64]);
-    let mut current_layer = vec![0_u64];
-
-    while !current_layer.is_empty() {
-        let mut next_layer = HashSet::new();
-        for &val in &current_layer {
-            for btn in &buttons {
-                let next_val = btn.press(val);
-                if next_val <= 9999 && all_reached.insert(next_val) {
-                    next_layer.insert(next_val);
+            if r + 1 < self.size {
+                for c in 0..self.size {
+                    if c > 0 {
+                        write!(f, "   ")?;
+                    }
+                    write!(f, "{:>width$}", "|")?;
                 }
+                writeln!(f)?;
             }
         }
-        current_layer = next_layer.into_iter().collect();
-    }
 
-    all_reached.iter().sum()
+        Ok(())
+    }
 }
