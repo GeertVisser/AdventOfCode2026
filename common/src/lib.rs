@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::fs::{self, File}; // <-- fs toevoegen aan je bestaande import
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 use std::str::FromStr;
@@ -83,4 +83,3 @@ where
 {
     writeln!(io::stdout(), "{key}: {value}")
 }
-
