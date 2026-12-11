@@ -1,3 +1,6 @@
-
 /target/
 **/debug/
+.vscode/
+**/PuzzleInput.txt
+**/assignment.txt
+**/TestInput.txt
