@@ -1,18 +1,20 @@
 use common::{log_kv, read_trimmed};
-use day09::{parse_input, solve_with_log};
+use day09::Grid;
 use std::io;
 
 fn main() -> io::Result<()> {
- 
-    let program = read_trimmed("Day 9 - Peaceful Parlor/PuzzleInput.txt")?;
+    let input = read_trimmed("Day 9 - Peaceful Parlor/PuzzleInput.txt")?;
+    let mut grid = Grid::parse(&input);
 
-    let input = parse_input(&program);
+    log_kv("Grid grootte", format!("{}x{}", grid.width(), grid.height()))?;
+    log_kv("Beschadigde tegels vooraf", grid.remaining_damaged())?;
 
-    log_kv("Seed", input.seed)?;
-    log_kv("Password start", input.password_start)?;
-    log_kv("Password length", input.password_length)?;
+    let resolved = grid.deduce();
 
-    let result = solve_with_log(&input, true);
+    log_kv("Opgeloste tegels", resolved)?;
+    log_kv("Nog onbekend", grid.remaining_damaged())?;
 
-    log_kv("Part 1 resultaat", result)
+    println!("\n{grid}");
+
+    Ok(())
 }
