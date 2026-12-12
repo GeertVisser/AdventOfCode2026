@@ -16,6 +16,8 @@ fn main() -> io::Result<()> {
     log_kv("Nog onbekend", grid.remaining_damaged())?;
 
     log_kv("Total Print time", grid.total_print_time())?;
-
+    
+    grid.save_svg("Day 9 - Peaceful Parlor/grid.svg", 12)?;
+    
     Ok(())
 }

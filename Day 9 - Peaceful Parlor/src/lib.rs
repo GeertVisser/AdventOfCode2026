@@ -1,3 +1,4 @@
+use common::{GridDirections, SvgCell, SvgGrid};
 use std::fmt;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -23,6 +24,17 @@ impl Position {
             Position::Down => Position::Up,
             Position::Left => Position::Right,
         }
+    }
+}
+
+impl GridDirections for Position {
+    const UP: Self = Position::Up;
+    const RIGHT: Self = Position::Right;
+    const DOWN: Self = Position::Down;
+    const LEFT: Self = Position::Left;
+
+    fn to_index(self) -> usize {
+        self as usize
     }
 }
 
@@ -288,6 +300,25 @@ impl Grid {
             .filter(|&&tile| tile == Tile::DamagedTrace)
             .count()
     }
+
+    pub fn save_svg(&self, path: &str, cell_size: usize) -> std::io::Result<()> {
+        let mut svg = SvgGrid::new(self.width(), self.height(), cell_size);
+
+        for row in 0..self.height() {
+            for col in 0..self.width() {
+                let cell = match self.tile_at(Coord::new(row, col)) {
+                    Tile::Obstruction => SvgCell::filled("#45475a", 1.0),
+                    Tile::DamagedTrace => SvgCell::filled("#f38ba8", 0.25),
+                    tile => SvgCell::from_directions(|dir: Position| {
+                        tile.connects_to(dir) == ConnectionStatus::Must
+                    }),
+                };
+                svg.set(row, col, cell);
+            }
+        }
+
+        svg.save_to_file(path)
+    }
 }
 
 impl fmt::Display for Grid {
@@ -344,6 +375,7 @@ mod tests {
         assert_eq!(grid3.total_print_time(), 1_853_455);
     }
 
+    #[test]
     fn test_example_deduction() {
         let input = concat!(
             "...#..\n",
