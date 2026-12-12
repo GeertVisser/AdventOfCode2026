@@ -270,10 +270,13 @@ impl Grid {
     }
 
     /// Herhaalt `resolve_cell` over het hele bord totdat er geen vakjes meer veranderen.
-    pub fn deduce(&mut self) -> usize {
+    /// Geeft `(aantal_opgeloste_tegels, aantal_passes)` terug.
+    pub fn deduce(&mut self) -> (usize, usize) {
         let mut total_resolved = 0;
+        let mut passes = 0;
 
         loop {
+            passes += 1;
             let mut changed_in_pass = false;
 
             for row in 0..self.height() {
@@ -290,7 +293,7 @@ impl Grid {
             }
         }
 
-        total_resolved
+        (total_resolved, passes)
     }
 
     pub fn remaining_damaged(&self) -> usize {
@@ -387,7 +390,7 @@ mod tests {
         );
 
         let mut grid = Grid::parse(input);
-        let resolved = grid.deduce();
+        let (resolved, _passes) = grid.deduce();
 
         println!("Opgelost ({resolved} vakjes):\n{grid}");
         println!("Nog over: {}", grid.remaining_damaged());
