@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 
 /// Doorzoekt alle bereikbare posities vanaf `start`.
@@ -46,4 +46,34 @@ where
     }
 
     components
+}
+
+/// Berekent vanaf `start` met Breadth-First Search voor elk bereikbaar punt
+/// de kortste route (`Vec<T>`, inclusief `start` en eindpunt).
+pub fn bfs_paths<T, F, I>(start: T, mut neighbors: F) -> HashMap<T, Vec<T>>
+where
+    T: Eq + Hash + Clone,
+    F: FnMut(&T) -> I,
+    I: IntoIterator<Item = T>,
+{
+    let mut paths = HashMap::new();
+    let mut queue = VecDeque::new();
+
+    paths.insert(start.clone(), vec![start.clone()]);
+    queue.push_back(start);
+
+    while let Some(current) = queue.pop_front() {
+        let current_path = paths[&current].clone();
+
+        for next in neighbors(&current) {
+            if !paths.contains_key(&next) {
+                let mut next_path = current_path.clone();
+                next_path.push(next.clone());
+                paths.insert(next.clone(), next_path);
+                queue.push_back(next);
+            }
+        }
+    }
+
+    paths
 }

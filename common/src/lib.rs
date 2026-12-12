@@ -1,7 +1,7 @@
 pub mod flood_fill;
 pub mod svg;
 
-pub use flood_fill::{connected_components, flood_fill};
+pub use flood_fill::{bfs_paths, connected_components, flood_fill};
 pub use svg::{GridDirections, SvgCell, SvgGrid};
 
 use std::collections::BTreeMap;
