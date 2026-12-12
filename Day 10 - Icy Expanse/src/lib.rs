@@ -296,59 +296,156 @@ impl Region {
         svg.save_to_file(path)
     }
 
-    /// Berekent de volgende gezamenlijke robotposities voor één synchrone instructie.
-    fn step_sync(&self, state: &[Coord], dir: Direction, freeze_at_shelter: bool) -> Vec<Coord> {
-        state
-            .iter()
-            .map(|&pos| {
-                if freeze_at_shelter && self.tile_at(pos) == Tile::Shelter {
-                    return pos;
-                }
-                match dir.apply(pos, self.height(), self.width()) {
-                    Some(next) if self.tile_at(next).is_walkable() => next,
-                    _ => pos,
-                }
-            })
-            .collect()
-    }
-
-    /// Zoekt de kortste reeks synchrone instructies waarmee alle robots een shelter bereiken (Part 2).
+    /// Zoekt de kortste reeks synchrone instructies via A* + Bucket Queue (Part 2).
     pub fn solve_part2(&self, freeze_at_shelter: bool) -> Option<Part2Solution> {
-        let analysis = self.analyze();
-        let start_state = analysis.robots;
+        const MAX_ROBOTS: usize = 16;
 
-        let mut queue = VecDeque::new();
-        let mut parent: HashMap<Vec<Coord>, Option<(Vec<Coord>, Direction)>> = HashMap::new();
+        let h = self.height();
+        let w = self.width();
+        let grid_len = h * w;
 
-        parent.insert(start_state.clone(), None);
-        queue.push_back(start_state);
+        let mut start_robots = Vec::new();
+        let mut is_shelter = vec![false; grid_len];
+        let mut dist_to_shelter = vec![u16::MAX; grid_len];
+        let mut bfs_q = VecDeque::new();
 
-        let mut goal_state: Option<Vec<Coord>> = None;
-
-        while let Some(current) = queue.pop_front() {
-            if current.iter().all(|&pos| self.tile_at(pos) == Tile::Shelter) {
-                goal_state = Some(current);
-                break;
-            }
-
-            for dir in Direction::ALL {
-                let next = self.step_sync(&current, dir, freeze_at_shelter);
-                if !parent.contains_key(&next) {
-                    parent.insert(next.clone(), Some((current.clone(), dir)));
-                    queue.push_back(next);
+        for row in 0..h {
+            for col in 0..w {
+                let coord = Coord::new(row, col);
+                let idx = row * w + col;
+                match self.tile_at(coord) {
+                    Tile::Robot => start_robots.push(idx as u16),
+                    Tile::Shelter => {
+                        is_shelter[idx] = true;
+                        dist_to_shelter[idx] = 0;
+                        bfs_q.push_back(coord);
+                    }
+                    _ => {}
                 }
             }
         }
 
+        let num_robots = start_robots.len();
+        assert!(
+            num_robots <= MAX_ROBOTS,
+            "Meer dan {MAX_ROBOTS} robots in één regio ({num_robots})"
+        );
+
+        // 1. Multi-source BFS vanaf alle shelters voor exacte ondergrens-afstand per vakje
+        while let Some(curr) = bfs_q.pop_front() {
+            let curr_dist = dist_to_shelter[curr.row * w + curr.col];
+            for next in curr.neighbors(h, w) {
+                let n_idx = next.row * w + next.col;
+                if self.tile_at(next).is_walkable() && dist_to_shelter[n_idx] == u16::MAX {
+                    dist_to_shelter[n_idx] = curr_dist + 1;
+                    bfs_q.push_back(next);
+                }
+            }
+        }
+
+        // 2. Voorberekende overgangstabel: step_table[dir_idx][cell_idx] -> next_cell_idx
+        let step_table: [Vec<u16>; 4] = std::array::from_fn(|dir_idx| {
+            let dir = Direction::ALL[dir_idx];
+            (0..grid_len)
+                .map(|idx| {
+                    if freeze_at_shelter && is_shelter[idx] {
+                        return idx as u16;
+                    }
+                    let coord = Coord::new(idx / w, idx % w);
+                    match dir.apply(coord, h, w) {
+                        Some(next) if self.tile_at(next).is_walkable() => {
+                            (next.row * w + next.col) as u16
+                        }
+                        _ => idx as u16,
+                    }
+                })
+                .collect()
+        });
+
+        let heuristic = |state: &[u16; MAX_ROBOTS]| -> Option<u16> {
+            let mut max_d = 0u16;
+            for &pos in &state[..num_robots] {
+                let d = dist_to_shelter[pos as usize];
+                if d == u16::MAX {
+                    return None; // Onbereikbare shelter
+                }
+                if d > max_d {
+                    max_d = d;
+                }
+            }
+            Some(max_d)
+        };
+
+        let mut start_state = [u16::MAX; MAX_ROBOTS];
+        start_state[..num_robots].copy_from_slice(&start_robots);
+
+        let start_h = heuristic(&start_state)?;
+        let mut buckets: Vec<Vec<[u16; MAX_ROBOTS]>> = vec![Vec::new(); start_h as usize + 1];
+        buckets[start_h as usize].push(start_state);
+
+        let mut g_score: HashMap<[u16; MAX_ROBOTS], u16> = HashMap::new();
+        let mut parent: HashMap<[u16; MAX_ROBOTS], ([u16; MAX_ROBOTS], u8)> = HashMap::new();
+        g_score.insert(start_state, 0);
+
+        let mut goal_state: Option<[u16; MAX_ROBOTS]> = None;
+        let mut f = start_h as usize;
+
+        // 3. A* met Bucket Queue (O(1) push/pop op f = g + h)
+        'search: while f < buckets.len() {
+            while let Some(current) = buckets[f].pop() {
+                let g = g_score[&current];
+                let Some(curr_h) = heuristic(&current) else {
+                    continue;
+                };
+                if f != (g + curr_h) as usize {
+                    continue; // Verouderde bucket-entry overslaan
+                }
+                if curr_h == 0 {
+                    goal_state = Some(current);
+                    break 'search;
+                }
+
+                let next_g = g + 1;
+                for dir_idx in 0..4u8 {
+                    let table = &step_table[dir_idx as usize];
+                    let mut next_state = [u16::MAX; MAX_ROBOTS];
+                    for i in 0..num_robots {
+                        next_state[i] = table[current[i] as usize];
+                    }
+
+                    if g_score.get(&next_state).is_none_or(|&old_g| next_g < old_g) {
+                        let Some(next_h) = heuristic(&next_state) else {
+                            continue;
+                        };
+                        let next_f = (next_g + next_h) as usize;
+                        if next_f >= buckets.len() {
+                            buckets.resize_with(next_f + 1, Vec::new);
+                        }
+                        g_score.insert(next_state, next_g);
+                        parent.insert(next_state, (current, dir_idx));
+                        buckets[next_f].push(next_state);
+                    }
+                }
+            }
+            f += 1;
+        }
+
         let goal = goal_state?;
-        let mut states = vec![goal.clone()];
+        let unpack = |state: &[u16; MAX_ROBOTS]| -> Vec<Coord> {
+            state[..num_robots]
+                .iter()
+                .map(|&idx| Coord::new(idx as usize / w, idx as usize % w))
+                .collect()
+        };
+
+        let mut states = vec![unpack(&goal)];
         let mut instructions = Vec::new();
         let mut cursor = goal;
 
-        while let Some(Some((prev, dir))) = parent.get(&cursor) {
-            instructions.push(*dir);
-            states.push(prev.clone());
-            cursor = prev.clone();
+        while let Some(&(prev, dir_idx)) = parent.get(&cursor) {
+            instructions.push(Direction::ALL[dir_idx as usize]);
+            states.push(unpack(&prev));
+            cursor = prev;
         }
 
         instructions.reverse();
