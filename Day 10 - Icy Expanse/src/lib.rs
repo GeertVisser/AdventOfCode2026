@@ -1,5 +1,5 @@
 use common::{SvgCell, SvgGrid, bfs_paths};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -62,6 +62,52 @@ impl Coord {
         }
         list
     }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Direction {
+    pub const ALL: [Direction; 4] = [
+        Direction::Up,
+        Direction::Down,
+        Direction::Left,
+        Direction::Right,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Direction::Up => "boven",
+            Direction::Down => "onder",
+            Direction::Left => "links",
+            Direction::Right => "rechts",
+        }
+    }
+
+    pub fn apply(self, coord: Coord, height: usize, width: usize) -> Option<Coord> {
+        match self {
+            Direction::Up => coord.row.checked_sub(1).map(|r| Coord::new(r, coord.col)),
+            Direction::Down if coord.row + 1 < height => Some(Coord::new(coord.row + 1, coord.col)),
+            Direction::Left => coord.col.checked_sub(1).map(|c| Coord::new(coord.row, c)),
+            Direction::Right if coord.col + 1 < width => Some(Coord::new(coord.row, coord.col + 1)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Part2Solution {
+    /// Aantal gezamenlijke instructies (stappen).
+    pub steps: usize,
+    /// De gekozen reeks instructies (`boven`, `onder`, `links`, `rechts`).
+    pub instructions: Vec<Direction>,
+    /// Posities van alle robots na elke stap (inclusief startpositie op index 0).
+    pub states: Vec<Vec<Coord>>,
 }
 
 #[derive(Clone, Debug)]
@@ -178,7 +224,7 @@ impl Region {
         self.cells[coord.row][coord.col]
     }
 
-    /// Analyseert de regio: zoekt alle robots, shelters en kortste paden ertussen.
+    /// Analyseert de regio: zoekt alle robots, shelters en kortste paden ertussen (Part 1).
     pub fn analyze(&self) -> RegionAnalysis {
         let mut robots = Vec::new();
         let mut shelters = Vec::new();
@@ -217,7 +263,7 @@ impl Region {
         }
     }
 
-    /// Rendert de regio + de gekozen kortste paden naar een SVG-bestand.
+    /// Rendert de regio + de gekozen kortste paden van Part 1 naar een SVG-bestand.
     pub fn save_svg(
         &self,
         analysis: &RegionAnalysis,
@@ -238,11 +284,106 @@ impl Region {
                 let coord = Coord::new(row, col);
                 let cell = match self.tile_at(coord) {
                     Tile::Crystal => SvgCell::filled("#45475a", 1.0),
-                    Tile::Robot => SvgCell::filled("#f38ba8", 1.0),   // rood/roze = robot
-                    Tile::Shelter => SvgCell::filled("#89b4fa", 1.0), // blauw = shelter
-                    Tile::Path if path_coords.contains(&coord) => {
-                        SvgCell::filled("#a6e3a1", 0.85)              // groen = kortste route
-                    }
+                    Tile::Robot => SvgCell::filled("#f38ba8", 1.0),
+                    Tile::Shelter => SvgCell::filled("#89b4fa", 1.0),
+                    Tile::Path if path_coords.contains(&coord) => SvgCell::filled("#a6e3a1", 0.85),
+                    Tile::Path => SvgCell::filled("#1e1e2e", 0.15),
+                };
+                svg.set(row, col, cell);
+            }
+        }
+
+        svg.save_to_file(path)
+    }
+
+    /// Berekent de volgende gezamenlijke robotposities voor één synchrone instructie.
+    fn step_sync(&self, state: &[Coord], dir: Direction, freeze_at_shelter: bool) -> Vec<Coord> {
+        state
+            .iter()
+            .map(|&pos| {
+                if freeze_at_shelter && self.tile_at(pos) == Tile::Shelter {
+                    return pos;
+                }
+                match dir.apply(pos, self.height(), self.width()) {
+                    Some(next) if self.tile_at(next).is_walkable() => next,
+                    _ => pos,
+                }
+            })
+            .collect()
+    }
+
+    /// Zoekt de kortste reeks synchrone instructies waarmee alle robots een shelter bereiken (Part 2).
+    pub fn solve_part2(&self, freeze_at_shelter: bool) -> Option<Part2Solution> {
+        let analysis = self.analyze();
+        let start_state = analysis.robots;
+
+        let mut queue = VecDeque::new();
+        let mut parent: HashMap<Vec<Coord>, Option<(Vec<Coord>, Direction)>> = HashMap::new();
+
+        parent.insert(start_state.clone(), None);
+        queue.push_back(start_state);
+
+        let mut goal_state: Option<Vec<Coord>> = None;
+
+        while let Some(current) = queue.pop_front() {
+            if current.iter().all(|&pos| self.tile_at(pos) == Tile::Shelter) {
+                goal_state = Some(current);
+                break;
+            }
+
+            for dir in Direction::ALL {
+                let next = self.step_sync(&current, dir, freeze_at_shelter);
+                if !parent.contains_key(&next) {
+                    parent.insert(next.clone(), Some((current.clone(), dir)));
+                    queue.push_back(next);
+                }
+            }
+        }
+
+        let goal = goal_state?;
+        let mut states = vec![goal.clone()];
+        let mut instructions = Vec::new();
+        let mut cursor = goal;
+
+        while let Some(Some((prev, dir))) = parent.get(&cursor) {
+            instructions.push(*dir);
+            states.push(prev.clone());
+            cursor = prev.clone();
+        }
+
+        instructions.reverse();
+        states.reverse();
+
+        Some(Part2Solution {
+            steps: instructions.len(),
+            instructions,
+            states,
+        })
+    }
+
+    /// Rendert alle bezochte vakjes van alle robots tijdens de synchrone route naar een SVG (Part 2).
+    pub fn save_svg_part2(
+        &self,
+        solution: &Part2Solution,
+        path: &str,
+        cell_size: usize,
+    ) -> std::io::Result<()> {
+        let visited: HashSet<Coord> = solution
+            .states
+            .iter()
+            .flat_map(|state| state.iter().copied())
+            .collect();
+
+        let mut svg = SvgGrid::new(self.width(), self.height(), cell_size);
+
+        for row in 0..self.height() {
+            for col in 0..self.width() {
+                let coord = Coord::new(row, col);
+                let cell = match self.tile_at(coord) {
+                    Tile::Crystal => SvgCell::filled("#45475a", 1.0),
+                    Tile::Robot => SvgCell::filled("#f38ba8", 1.0),
+                    Tile::Shelter => SvgCell::filled("#89b4fa", 1.0),
+                    Tile::Path if visited.contains(&coord) => SvgCell::filled("#a6e3a1", 0.85),
                     Tile::Path => SvgCell::filled("#1e1e2e", 0.15),
                 };
                 svg.set(row, col, cell);
@@ -341,5 +482,17 @@ mod tests {
             .product();
 
         assert_eq!(product, 28 * 36 * 48);
+    }
+
+    #[test]
+    fn test_example_part2_synchronized() {
+        let regions = Region::parse_all(EXAMPLE_INPUT);
+
+        let freeze_steps: Vec<usize> = regions
+            .iter()
+            .map(|r| r.solve_part2(true).unwrap().steps)
+            .collect();
+        assert_eq!(freeze_steps, vec![21, 16, 33]);
+        assert_eq!(freeze_steps.iter().product::<usize>(), 21 * 16 * 33);
     }
 }
