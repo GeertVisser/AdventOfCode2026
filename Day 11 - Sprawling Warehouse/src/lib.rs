@@ -240,10 +240,8 @@ acc = acc + -359";
         let prog = Program::parse(EXAMPLE).expect("Voorbeeld moet parsen");
         assert_eq!(prog.instructions.len(), 12);
 
-        // Start acc = 0:
-        // 0 -> +48 = 48 -> 1538-48 = 1490 -> 2109-1490 = 619 -> +513 = 1132
-        // -> (>1554 false) -> 3937-1132 = 2805 -> 4773-2805 = 1968 -> (>2380 false)
-        // -> 4765-1968 = 2797 -> (<2384 false) -> (<2385 false) -> -359 = 2438
-        assert_eq!(prog.run(), 2438);
+        let acc = *prog.run_with_acc(2026).get("acc").unwrap();
+        assert_eq!(acc, 3545);
     }
 }
+
