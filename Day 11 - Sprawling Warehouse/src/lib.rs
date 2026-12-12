@@ -3,7 +3,7 @@ pub mod parser;
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{execute_forward, find_initial_acc_values};
+    use crate::engine::{count_initial_acc_values, execute_forward, find_initial_acc_intervals};
     use crate::parser::Program;
 
     const EXAMPLE: &str = "\
@@ -32,11 +32,18 @@ acc = acc + -359";
     #[test]
     fn test_part2_example() {
         let program = Program::parse(EXAMPLE).expect("Voorbeeld moet parsen");
-        let valid_ids = find_initial_acc_values(&program, 2026).expect("Reverse moet slagen");
+        let intervals = find_initial_acc_intervals(&program, 2026).expect("Reverse moet slagen");
+        let count = count_initial_acc_values(&program, 2026).unwrap();
 
-        assert_eq!(valid_ids.len(), 40);
+        assert_eq!(count, 40);
+
+        let expanded: Vec<i64> = intervals
+            .into_iter()
+            .flat_map(|iv| iv.lo..=iv.hi)
+            .collect();
+
         assert_eq!(
-            valid_ids,
+            expanded,
             vec![
                 412, 415, 416, 421, 422, 423, 424, 429, 430, 433,
                 438, 441, 442, 447, 448, 449, 450, 455, 456, 459,
@@ -45,8 +52,8 @@ acc = acc + -359";
             ]
         );
 
-        for id in &valid_ids {
-            assert_eq!(execute_forward(&program, *id).get("acc"), Some(&2026));
+        for id in expanded {
+            assert_eq!(execute_forward(&program, id).get("acc"), Some(&2026));
         }
     }
 }

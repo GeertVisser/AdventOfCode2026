@@ -1,7 +1,6 @@
 use crate::parser::{BinOp, CmpOp, Condition, Instruction, Operand, Program};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-/// Evalueert een operand tegen de huidige registerwaarden.
 fn eval_operand(operand: &Operand, regs: &HashMap<String, i64>) -> i64 {
     match operand {
         Operand::Lit(v) => *v,
@@ -9,7 +8,6 @@ fn eval_operand(operand: &Operand, regs: &HashMap<String, i64>) -> i64 {
     }
 }
 
-/// Voert een rekenkundige operator uit.
 fn apply_bin_op(op: BinOp, lhs: i64, rhs: i64) -> i64 {
     match op {
         BinOp::Add => lhs + rhs,
@@ -19,7 +17,6 @@ fn apply_bin_op(op: BinOp, lhs: i64, rhs: i64) -> i64 {
     }
 }
 
-/// Controleert of een vergelijking waar is.
 fn check_cmp_op(op: CmpOp, lhs: i64, rhs: i64) -> bool {
     match op {
         CmpOp::LessThan => lhs < rhs,
@@ -31,7 +28,6 @@ fn check_cmp_op(op: CmpOp, lhs: i64, rhs: i64) -> bool {
     }
 }
 
-/// Controleert of een conditie klopt voor de gegeven registers.
 fn is_condition_met(cond: &Condition, regs: &HashMap<String, i64>) -> bool {
     let lhs = eval_operand(&cond.lhs, regs);
     let rhs = eval_operand(&cond.rhs, regs);
@@ -60,74 +56,179 @@ pub fn execute_forward(program: &Program, initial_acc: i64) -> HashMap<String, i
     regs
 }
 
-/// Berekent voor één instructie welke startwaarden van `acc` ná deze regel `target_acc` opleveren.
-fn invert_instruction(instr: &Instruction, target_acc: i64) -> Result<Vec<i64>, String> {
-    let mut candidates = Vec::with_capacity(2);
+/// Een inclusief interval `[lo, hi]` van geldige `acc`-waarden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Interval {
+    pub lo: i64,
+    pub hi: i64,
+}
 
-    let condition_holds_for = |acc_val: i64| -> bool {
-        let mut regs = HashMap::new();
-        regs.insert(instr.target.clone(), acc_val);
-        instr
-            .condition
-            .as_ref()
-            .is_none_or(|cond| is_condition_met(cond, &regs))
+impl Interval {
+    pub const fn new(lo: i64, hi: i64) -> Option<Self> {
+        if lo <= hi {
+            Some(Self { lo, hi })
+        } else {
+            None
+        }
+    }
+
+    pub const fn len(self) -> i128 {
+        (self.hi as i128) - (self.lo as i128) + 1
+    }
+
+    fn intersect(self, other: Interval) -> Option<Interval> {
+        Interval::new(self.lo.max(other.lo), self.hi.min(other.hi))
+    }
+}
+
+fn condition_bounds(cond: &Condition, target: &str) -> Result<(Vec<Interval>, Vec<Interval>), String> {
+    let (op, k) = match (&cond.lhs, cond.op, &cond.rhs) {
+        (Operand::Reg(r), op, Operand::Lit(k)) if r == target => (op, *k),
+        (Operand::Lit(k), op, Operand::Reg(r)) if r == target => {
+            let flipped = match op {
+                CmpOp::LessThan => CmpOp::GreaterThan,
+                CmpOp::LessThanOrEqual => CmpOp::GreaterThanOrEqual,
+                CmpOp::GreaterThan => CmpOp::LessThan,
+                CmpOp::GreaterThanOrEqual => CmpOp::LessThanOrEqual,
+                other => other,
+            };
+            (flipped, *k)
+        }
+        _ => return Err(format!("Niet-ondersteunde conditie voor interval-solver: {:?}", cond)),
     };
 
-    // Pad A: de instructie IS uitgevoerd
-    let inverted = match (&instr.lhs, instr.op, &instr.rhs) {
+    const MIN: i64 = i64::MIN / 4;
+    const MAX: i64 = i64::MAX / 4;
+
+    let (true_ranges, false_ranges) = match op {
+        CmpOp::LessThan => (
+            vec![Interval::new(MIN, k - 1)],
+            vec![Interval::new(k, MAX)],
+        ),
+        CmpOp::LessThanOrEqual => (
+            vec![Interval::new(MIN, k)],
+            vec![Interval::new(k + 1, MAX)],
+        ),
+        CmpOp::GreaterThan => (
+            vec![Interval::new(k + 1, MAX)],
+            vec![Interval::new(MIN, k)],
+        ),
+        CmpOp::GreaterThanOrEqual => (
+            vec![Interval::new(k, MAX)],
+            vec![Interval::new(MIN, k - 1)],
+        ),
+        CmpOp::Equal => (
+            vec![Interval::new(k, k)],
+            vec![Interval::new(MIN, k - 1), Interval::new(k + 1, MAX)],
+        ),
+        CmpOp::NotEqual => (
+            vec![Interval::new(MIN, k - 1), Interval::new(k + 1, MAX)],
+            vec![Interval::new(k, k)],
+        ),
+    };
+
+    Ok((
+        true_ranges.into_iter().flatten().collect(),
+        false_ranges.into_iter().flatten().collect(),
+    ))
+}
+
+fn invert_interval(instr: &Instruction, target_range: Interval) -> Result<Vec<Interval>, String> {
+    let mut out = Vec::new();
+
+    let pre_exec = match (&instr.lhs, instr.op, &instr.rhs) {
         (Operand::Reg(r), BinOp::Add, Operand::Lit(x)) if r == &instr.target => {
-            Some(target_acc - x)
+            Interval::new(target_range.lo - x, target_range.hi - x)
         }
         (Operand::Lit(x), BinOp::Add, Operand::Reg(r)) if r == &instr.target => {
-            Some(target_acc - x)
+            Interval::new(target_range.lo - x, target_range.hi - x)
         }
         (Operand::Reg(r), BinOp::Sub, Operand::Lit(x)) if r == &instr.target => {
-            Some(target_acc + x)
+            Interval::new(target_range.lo + x, target_range.hi + x)
         }
         (Operand::Lit(x), BinOp::Sub, Operand::Reg(r)) if r == &instr.target => {
-            Some(x - target_acc)
-        }
-        (Operand::Reg(r), BinOp::Mul, Operand::Lit(x)) if r == &instr.target && *x != 0 => {
-            (target_acc % x == 0).then_some(target_acc / x)
+            Interval::new(x - target_range.hi, x - target_range.lo)
         }
         _ => {
             return Err(format!(
-                "Instructie kan niet automatisch worden omgekeerd: {:?}",
+                "Instructie wordt niet ondersteund door interval-solver: {:?}",
                 instr
             ));
         }
     };
 
-    if let Some(prev) = inverted {
-        if condition_holds_for(prev) {
-            candidates.push(prev);
-        }
-    }
-
-    // Pad B: de instructie is NIET uitgevoerd (alleen mogelijk als er een `if` was én onwaar was)
-    if instr.condition.is_some() && !condition_holds_for(target_acc) {
-        candidates.push(target_acc);
-    }
-
-    Ok(candidates)
-}
-
-/// Zoekt alle geldige startwaarden voor `acc` die na het hele programma op `target_acc` eindigen (Part 2).
-pub fn find_initial_acc_values(program: &Program, target_acc: i64) -> Result<Vec<i64>, String> {
-    let mut current = HashSet::new();
-    current.insert(target_acc);
-
-    for instr in program.instructions.iter().rev() {
-        let mut next = HashSet::new();
-        for &val in &current {
-            for prev in invert_instruction(instr, val)? {
-                next.insert(prev);
+    match &instr.condition {
+        None => {
+            if let Some(r) = pre_exec {
+                out.push(r);
             }
         }
-        current = next;
+        Some(cond) => {
+            let (true_bounds, false_bounds) = condition_bounds(cond, &instr.target)?;
+
+            if let Some(r) = pre_exec {
+                for &tb in &true_bounds {
+                    if let Some(clipped) = r.intersect(tb) {
+                        out.push(clipped);
+                    }
+                }
+            }
+
+            for &fb in &false_bounds {
+                if let Some(clipped) = target_range.intersect(fb) {
+                    out.push(clipped);
+                }
+            }
+        }
     }
 
-    let mut sorted: Vec<i64> = current.into_iter().collect();
-    sorted.sort_unstable();
-    Ok(sorted)
+    Ok(out)
+}
+
+fn merge_intervals(mut intervals: Vec<Interval>) -> Vec<Interval> {
+    if intervals.is_empty() {
+        return intervals;
+    }
+    intervals.sort_unstable();
+
+    let mut merged = Vec::with_capacity(intervals.len());
+    let mut current = intervals[0];
+
+    for next in intervals.into_iter().skip(1) {
+        if next.lo <= current.hi + 1 {
+            current.hi = current.hi.max(next.hi);
+        } else {
+            merged.push(current);
+            current = next;
+        }
+    }
+    merged.push(current);
+    merged
+}
+
+/// Berekent alle geldige start-intervallen van `acc` die na het programma op `target_acc` eindigen.
+pub fn find_initial_acc_intervals(
+    program: &Program,
+    target_acc: i64,
+) -> Result<Vec<Interval>, String> {
+    let mut intervals = vec![Interval {
+        lo: target_acc,
+        hi: target_acc,
+    }];
+
+    for instr in program.instructions.iter().rev() {
+        let mut next = Vec::new();
+        for iv in intervals {
+            next.extend(invert_interval(instr, iv)?);
+        }
+        intervals = merge_intervals(next);
+    }
+
+    Ok(intervals)
+}
+
+/// Telt het totaal aantal geldige startwaarden van `acc` die op `target_acc` eindigen (Part 2).
+pub fn count_initial_acc_values(program: &Program, target_acc: i64) -> Result<i128, String> {
+    let intervals = find_initial_acc_intervals(program, target_acc)?;
+    Ok(intervals.iter().map(|iv| iv.len()).sum())
 }
