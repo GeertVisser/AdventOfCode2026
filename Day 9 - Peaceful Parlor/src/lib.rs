@@ -46,6 +46,18 @@ pub enum Tile {
 }
 
 impl Tile {
+    pub const fn base_print_time(self) -> usize {
+        match self {
+            Tile::DamagedTrace | Tile::Obstruction => 0,
+            Tile::VerticalTrace => 2,
+            Tile::HorizontalTrace => 3,
+            Tile::BelowRight => 5,
+            Tile::BelowLeft => 7,
+            Tile::AboveRight => 11,
+            Tile::AboveLeft => 13,
+        }
+    }
+    
     pub fn from_char(c: char) -> Self {
         match c {
             '.' => Tile::DamagedTrace,
@@ -179,6 +191,19 @@ pub struct Grid {
 }
 
 impl Grid {
+    pub fn total_print_time(&self) -> usize {
+        let mut total = 0;
+
+        for (row, tiles) in self.cells.iter().enumerate() {
+            for (col, &tile) in tiles.iter().enumerate() {
+                let position_factor = 1 + row + (1000 * col);
+                total += tile.base_print_time() * position_factor;
+            }
+        }
+
+        total
+    }
+
     pub fn parse(input: &str) -> Self {
         let cells = input
             .lines()
@@ -284,6 +309,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_part1_examples() {
+        // Voorbeeld 1
+        let mut grid1 = Grid::parse(concat!(
+            "...#..\n",
+            "......\n",
+            "F...F.\n",
+            "L..7..\n",
+            "......\n",
+            "...#..\n",
+        ));
+        grid1.deduce();
+        assert_eq!(grid1.total_print_time(), 290_521);
+
+        // Voorbeeld 2 (tiny)
+        let mut grid2 = Grid::parse("F-7\n|#|\nL-J\n");
+        grid2.deduce();
+        assert_eq!(grid2.total_print_time(), 50_104);
+
+        // Voorbeeld 3 (groter met overgebleven '.')
+        let mut grid3 = Grid::parse(concat!(
+            "..........\n",
+            ".|.F..|...\n",
+            "..|....-..\n",
+            "...L.F-..J\n",
+            "L...#...-.\n",
+            ".....-...|\n",
+            "..7#L..|..\n",
+            "|.........\n",
+            "..||..-.-.\n",
+            "..........\n",
+        ));
+        grid3.deduce();
+        assert_eq!(grid3.total_print_time(), 1_853_455);
+    }
+
     fn test_example_deduction() {
         let input = concat!(
             "...#..\n",
