@@ -1,4 +1,5 @@
 use common::{GridDirections, SvgCell, SvgGrid};
+use std::collections::HashSet;
 use std::fmt;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -58,6 +59,15 @@ pub enum Tile {
 }
 
 impl Tile {
+    pub const ALL_TRACES: [Tile; 6] = [
+        Tile::VerticalTrace,
+        Tile::HorizontalTrace,
+        Tile::BelowRight,
+        Tile::BelowLeft,
+        Tile::AboveRight,
+        Tile::AboveLeft,
+    ];
+
     pub const fn base_print_time(self) -> usize {
         match self {
             Tile::DamagedTrace | Tile::Obstruction => 0,
@@ -69,7 +79,7 @@ impl Tile {
             Tile::AboveLeft => 13,
         }
     }
-    
+
     pub fn from_char(c: char) -> Self {
         match c {
             '.' => Tile::DamagedTrace,
@@ -159,7 +169,7 @@ impl Tile {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Coord {
     pub row: usize,
     pub col: usize,
@@ -296,12 +306,182 @@ impl Grid {
         (total_resolved, passes)
     }
 
+    /// Lost alleen de opgegeven vakjes op totdat er binnen die groep niets meer verandert.
+    pub fn deduce_cells(&mut self, cells: &[Coord]) -> usize {
+        let mut total_resolved = 0;
+
+        loop {
+            let mut changed = false;
+            for &coord in cells {
+                if self.resolve_cell(coord) {
+                    total_resolved += 1;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        total_resolved
+    }
+
     pub fn remaining_damaged(&self) -> usize {
         self.cells
             .iter()
             .flatten()
             .filter(|&&tile| tile == Tile::DamagedTrace)
             .count()
+    }
+
+    pub fn damaged_islands(&self) -> Vec<Vec<Coord>> {
+        let all_damaged = (0..self.height())
+            .flat_map(|r| (0..self.width()).map(move |c| Coord::new(r, c)))
+            .filter(|&coord| self.tile_at(coord) == Tile::DamagedTrace);
+
+        common::connected_components(all_damaged, |&coord| {
+            coord
+                .neighbors(self.height(), self.width())
+                .into_iter()
+                .filter_map(|(_, next)| next.filter(|&c| self.tile_at(c) == Tile::DamagedTrace))
+        })
+        .into_iter()
+        .map(|set| set.into_iter().collect())
+        .collect()
+    }
+
+    /// Geeft alle spoor-tegels terug die op `coord` passen bij de huidige buren.
+    fn valid_candidates(&self, coord: Coord) -> Vec<Tile> {
+        let mut statuses = [ConnectionStatus::Unknown; 4];
+        for (pos, neighbor) in coord.neighbors(self.height(), self.width()) {
+            statuses[pos as usize] = self.check_direction(pos, neighbor);
+        }
+
+        Tile::ALL_TRACES
+            .into_iter()
+            .filter(|&tile| {
+                Position::ALL.into_iter().all(|dir| match statuses[dir as usize] {
+                    ConnectionStatus::Must => tile.connects_to(dir) == ConnectionStatus::Must,
+                    ConnectionStatus::Forbidden => {
+                        tile.connects_to(dir) == ConnectionStatus::Forbidden
+                    }
+                    ConnectionStatus::Unknown => true,
+                })
+            })
+            .collect()
+    }
+
+    /// Controleert met `flood_fill` of alle sporen geldig aansluiten en er geen voortijdige kleine lus is.
+    fn is_consistent(&self, total_trace_cells: usize) -> bool {
+        let mut visited = HashSet::new();
+
+        for row in 0..self.height() {
+            for col in 0..self.width() {
+                let coord = Coord::new(row, col);
+                match self.tile_at(coord) {
+                    Tile::Obstruction => continue,
+                    Tile::DamagedTrace => {
+                        if self.valid_candidates(coord).is_empty() {
+                            return false;
+                        }
+                    }
+                    tile => {
+                        for (pos, neighbor) in coord.neighbors(self.height(), self.width()) {
+                            if tile.connects_to(pos) == ConnectionStatus::Must
+                                && self.check_direction(pos, neighbor) == ConnectionStatus::Forbidden
+                            {
+                                return false;
+                            }
+                        }
+
+                        if !visited.contains(&coord) {
+                            let mut touches_damaged = false;
+                            let segment = common::flood_fill(coord, |&curr| {
+                                let curr_tile = self.tile_at(curr);
+                                let mut next_coords = Vec::with_capacity(2);
+
+                                for (dir, next) in curr.neighbors(self.height(), self.width()) {
+                                    if curr_tile.connects_to(dir) == ConnectionStatus::Must {
+                                        if let Some(next_coord) = next {
+                                            if self.tile_at(next_coord) == Tile::DamagedTrace {
+                                                touches_damaged = true;
+                                            } else {
+                                                next_coords.push(next_coord);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                next_coords
+                            });
+
+                            if !touches_damaged && segment.len() < total_trace_cells {
+                                return false;
+                            }
+                            visited.extend(segment);
+                        }
+                    }
+                }
+            }
+        }
+
+        true
+    }
+
+    /// Lost Part 2 op: eerst globale Part 1 deductie, daarna per flood-fill eilandje aanvullen.
+    pub fn solve_part2(&mut self) -> bool {
+        self.deduce();
+
+        let total_trace_cells = self.height() * self.width()
+            - self
+                .cells
+                .iter()
+                .flatten()
+                .filter(|&&t| t == Tile::Obstruction)
+                .count();
+
+        let islands = self.damaged_islands();
+        self.solve_islands(&islands, 0, total_trace_cells)
+    }
+
+    fn solve_islands(
+        &mut self,
+        islands: &[Vec<Coord>],
+        island_idx: usize,
+        total_trace_cells: usize,
+    ) -> bool {
+        if island_idx >= islands.len() {
+            return self.is_consistent(total_trace_cells);
+        }
+
+        let island = &islands[island_idx];
+        self.deduce_cells(island);
+
+        if !self.is_consistent(total_trace_cells) {
+            return false;
+        }
+
+        let best_cell = island
+            .iter()
+            .copied()
+            .filter(|&c| self.tile_at(c) == Tile::DamagedTrace)
+            .map(|c| (c, self.valid_candidates(c)))
+            .min_by_key(|(_, candidates)| candidates.len());
+
+        let Some((coord, candidates)) = best_cell else {
+            return self.solve_islands(islands, island_idx + 1, total_trace_cells);
+        };
+
+        for tile in candidates {
+            let mut next_grid = self.clone();
+            next_grid.set_tile(coord, tile);
+            if next_grid.solve_islands(islands, island_idx, total_trace_cells) {
+                *self = next_grid;
+                return true;
+            }
+        }
+
+        false
     }
 
     pub fn save_svg(&self, path: &str, cell_size: usize) -> std::io::Result<()> {
@@ -376,6 +556,39 @@ mod tests {
         ));
         grid3.deduce();
         assert_eq!(grid3.total_print_time(), 1_853_455);
+    }
+
+    #[test]
+    fn test_part2_examples() {
+        // Voorbeeld 1 uit Part 2
+        let mut grid1 = Grid::parse(concat!(
+            "...#..\n",
+            "......\n",
+            "F...F.\n",
+            "L..7..\n",
+            "......\n",
+            "...#..\n",
+        ));
+        assert!(grid1.solve_part2());
+        assert_eq!(grid1.remaining_damaged(), 0);
+        assert_eq!(grid1.total_print_time(), 662_985);
+
+        // Voorbeeld 2 uit Part 2
+        let mut grid2 = Grid::parse(concat!(
+            "..........\n",
+            ".|.F..|...\n",
+            "..|....-..\n",
+            "...L.F-..J\n",
+            "L...#...-.\n",
+            ".....-...|\n",
+            "..7#L..|..\n",
+            "|.........\n",
+            "..||..-.-.\n",
+            "..........\n",
+        ));
+        assert!(grid2.solve_part2());
+        assert_eq!(grid2.remaining_damaged(), 0);
+        assert_eq!(grid2.total_print_time(), 2_663_193);
     }
 
     #[test]

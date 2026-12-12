@@ -9,14 +9,19 @@ Oplossingen voor [Advent of Code 2026](https://adventofcode.com/) geschreven in 
 ```text
 AdventOfCode2026/
 ├── Cargo.toml                  # Workspace-configuratie
-├── common/                     # Gedeelde hulpfuncties (I/O, parsing, logging, tellen)
-│   └── src/lib.rs
-└── Day 8 - Word Pass/          # Dag 8 crate (`day08`)
+├── common/                     # Gedeelde hulpfuncties (I/O, logging, flood fill, SVG)
+│   ├── README.md
+│   └── src/
+│       ├── lib.rs
+│       ├── flood_fill.rs       # Generieke BFS flood fill & connected components
+│       └── svg.rs              # Grid-visualisatie naar SVG
+└── Day X - <Puzzle Name>/      # Dag-crate (`dayXX`)
     ├── Cargo.toml
     ├── README.md
     └── src/
-        ├── lib.rs              # Parser, oplosalgoritme, logging & unit tests
-        └── part1.rs            # Binary voor Part 1
+        ├── lib.rs              # Parser, oplosalgoritme & unit tests
+        ├── part1.rs            # Binary voor Part 1
+        └── part2.rs            # Binary voor Part 2
 ```
 
 > **Let op:** Persoonlijke puzzelinputs (`PuzzleInput.txt`) en build-artefacten zijn uitgesloten via `.gitignore`.
