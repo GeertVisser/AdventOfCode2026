@@ -92,6 +92,7 @@ pub struct SvgGrid {
     cell_size: usize,
     background: &'static str,
     default_stroke: &'static str,
+    subgrid_step: Option<usize>,
     cells: Vec<Vec<SvgCell>>,
 }
 
@@ -103,8 +104,14 @@ impl SvgGrid {
             cell_size,
             background: "#1e1e2e",
             default_stroke: "#a6e3a1",
+            subgrid_step: None,
             cells: vec![vec![SvgCell::empty(); width]; height],
         }
+    }
+
+    pub const fn with_subgrid(mut self, step: usize) -> Self {
+        self.subgrid_step = Some(step);
+        self
     }
 
     pub fn set(&mut self, row: usize, col: usize, cell: SvgCell) {
@@ -159,6 +166,25 @@ impl SvgGrid {
                         );
                     }
                 }
+            }
+        }
+
+        if let Some(step) = self.subgrid_step
+            && step > 0
+        {
+            for col in (step..self.width).step_by(step) {
+                let pos = col * self.cell_size;
+                let _ = writeln!(
+                    svg,
+                    r##"  <line x1="{pos}" y1="0" x2="{pos}" y2="{px_height}" stroke="#6c7086" stroke-width="0.75" stroke-opacity="0.6"/>"##
+                );
+            }
+            for row in (step..self.height).step_by(step) {
+                let pos = row * self.cell_size;
+                let _ = writeln!(
+                    svg,
+                    r##"  <line x1="0" y1="{pos}" x2="{px_width}" y2="{pos}" stroke="#6c7086" stroke-width="0.75" stroke-opacity="0.6"/>"##
+                );
             }
         }
 

@@ -1,3 +1,4 @@
+use crate::grid::is_wall;
 use crate::parser::RoomDef;
 use common::pathfinding::dijkstra_all;
 use std::collections::{HashMap, VecDeque};
@@ -182,4 +183,68 @@ pub fn solve_shortest_crossing(
 
     root_matrix[Side::West as usize][Side::East as usize]
         .ok_or_else(|| format!("Geen pad gevonden van West naar Oost in kamer '{root_room}'"))
+}
+
+/// Vindt de exacte coördinaten `(row, col)` van het kortste pad van de linkerrand (West)
+/// naar de rechterrand (East) op diepte 1 (`K^2 x K^2`, bijv. 25x25 of 361x361).
+pub fn find_shortest_path_depth1(
+    rooms: &HashMap<char, RoomDef>,
+    root_room: char,
+) -> Result<Vec<(usize, usize)>, String> {
+    let root = rooms
+        .get(&root_room)
+        .ok_or_else(|| format!("Hoofdkamer '{root_room}' niet gevonden"))?;
+    let total_size = root.size * root.size;
+
+    let mut dist = vec![vec![u64::MAX; total_size]; total_size];
+    let mut parent = vec![vec![None::<(usize, usize)>; total_size]; total_size];
+    let mut queue = VecDeque::new();
+
+    for r in 0..total_size {
+        if !is_wall(rooms, root_room, 1, r, 0)? {
+            dist[r][0] = 0;
+            queue.push_back((r, 0));
+        }
+    }
+
+    let mut goal_pos = None;
+
+    while let Some((r, c)) = queue.pop_front() {
+        if c == total_size - 1 {
+            goal_pos = Some((r, c));
+            break;
+        }
+
+        let next_d = dist[r][c] + 1;
+        let neighbors = [
+            (r.wrapping_sub(1), c),
+            (r + 1, c),
+            (r, c.wrapping_sub(1)),
+            (r, c + 1),
+        ];
+
+        for (nr, nc) in neighbors {
+            if nr < total_size
+                && nc < total_size
+                && dist[nr][nc] == u64::MAX
+                && !is_wall(rooms, root_room, 1, nr, nc)?
+            {
+                dist[nr][nc] = next_d;
+                parent[nr][nc] = Some((r, c));
+                queue.push_back((nr, nc));
+            }
+        }
+    }
+
+    let mut curr = goal_pos
+        .ok_or_else(|| format!("Geen pad gevonden op diepte 1 voor kamer '{root_room}'"))?;
+    let mut path = vec![curr];
+
+    while let Some(prev) = parent[curr.0][curr.1] {
+        path.push(prev);
+        curr = prev;
+    }
+
+    path.reverse();
+    Ok(path)
 }

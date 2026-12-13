@@ -2,9 +2,7 @@ use crate::parser::RoomDef;
 use std::collections::HashMap;
 
 /// Bepaalt op diepte `depth` of coördinaat `(row, col)` binnen `root_room` een muur (`#`) is.
-/// - `depth == 0`: `root_room` in mundane mode (5x5)
-/// - `depth == 1`: `root_room` in recursive mode gevuld met mundane kamers (25x25)
-/// - `depth == N`: kaart van `5^(N+1) x 5^(N+1)`
+/// Bij een KxK-kamer heeft diepte `depth` totale afmeting `K^(depth + 1) x K^(depth + 1)`.
 pub fn is_wall(
     rooms: &HashMap<char, RoomDef>,
     root_room: char,
@@ -12,13 +10,17 @@ pub fn is_wall(
     row: usize,
     col: usize,
 ) -> Result<bool, String> {
+    let root = rooms
+        .get(&root_room)
+        .ok_or_else(|| format!("Onbekend kamertype: '{root_room}'"))?;
+    let base = root.size;
+
     let mut current_name = root_room;
     let mut r = row;
     let mut c = col;
 
-    // Van buiten (depth) naar binnen (1) inzoomen op sub-kamers
     for d in (1..=depth).rev() {
-        let sub_size = 5usize.pow(d);
+        let sub_size = base.pow(d);
         let sub_r = r / sub_size;
         let sub_c = c / sub_size;
 
@@ -31,7 +33,6 @@ pub fn is_wall(
         c %= sub_size;
     }
 
-    // Op het diepste niveau (mundane mode, 5x5) uitlezen of het een muur is
     let leaf = rooms
         .get(&current_name)
         .ok_or_else(|| format!("Onbekend kamertype: '{current_name}'"))?;
@@ -39,13 +40,16 @@ pub fn is_wall(
     Ok(leaf.mundane[r][c] == '#')
 }
 
-/// Bouwt het volledige ASCII-plaatje voor een gegeven diepte (handig voor depth = 1 -> 25x25).
+/// Bouwt het volledige ASCII-plaatje voor een gegeven diepte.
 pub fn render_map(
     rooms: &HashMap<char, RoomDef>,
     root_room: char,
     depth: u32,
 ) -> Result<String, String> {
-    let size = 5usize.pow(depth + 1);
+    let root = rooms
+        .get(&root_room)
+        .ok_or_else(|| format!("Onbekend kamertype: '{root_room}'"))?;
+    let size = root.size.pow(depth + 1);
     let mut out = String::with_capacity(size * (size + 1));
 
     for r in 0..size {
