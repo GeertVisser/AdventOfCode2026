@@ -1,6 +1,6 @@
 use common::{log_kv, read_trimmed};
-use day12::grid::render_map;
 use day12::parser::parse_schematic;
+use day12::solver::solve_shortest_crossing;
 use std::path::Path;
 
 fn main() {
@@ -11,7 +11,8 @@ fn main() {
     let rooms = parse_schematic(&raw).expect("Fout bij parsen van schematic");
     log_kv("Aantal ingeladen kamertypes", rooms.len()).unwrap();
 
-    // Render diepte 1 (25x25) voor hoofdkamer 'T' als visuele check
-    let map_d1 = render_map(&rooms, 'T', 1).expect("Fout bij renderen van diepte 1");
-    println!("\n--- Kaart op diepte 1 (25x25) ---\n{}", map_d1);
+    let steps = solve_shortest_crossing(&rooms, 'T', 8)
+        .expect("Fout bij berekenen kortste route");
+
+    log_kv("Minimum aantal stappen na 8 expansies (Part 1)", steps).unwrap();
 }

@@ -1,58 +1,59 @@
 use std::collections::HashMap;
 
-pub const ROOM_SIZE: usize = 19;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomDef {
     pub name: char,
-    /// Bovenste 19x19 grid: verwijzingen naar sub-kamertypes
-    pub recursive: [[char; ROOM_SIZE]; ROOM_SIZE],
-    /// Onderste 19x19 grid: muren ('#') en vloer ('.')
-    pub mundane: [[char; ROOM_SIZE]; ROOM_SIZE],
+    pub size: usize,
+    pub recursive: Vec<Vec<char>>,
+    pub mundane: Vec<Vec<char>>,
 }
 
-fn parse_19x19(lines: &[&str]) -> Result<[[char; ROOM_SIZE]; ROOM_SIZE], String> {
-    if lines.len() != ROOM_SIZE {
+fn parse_grid(lines: &[&str], expected_size: usize) -> Result<Vec<Vec<char>>, String> {
+    if lines.len() != expected_size {
         return Err(format!(
-            "Verwachtte {ROOM_SIZE} regels voor grid, kreeg {}",
+            "Verwachtte {expected_size} regels voor grid, kreeg {}",
             lines.len()
         ));
     }
 
-    let mut grid = [[' '; ROOM_SIZE]; ROOM_SIZE];
+    let mut grid = Vec::with_capacity(expected_size);
     for (r, line) in lines.iter().enumerate() {
         let chars: Vec<char> = line.trim().chars().collect();
-        if chars.len() != ROOM_SIZE {
+        if chars.len() != expected_size {
             return Err(format!(
-                "Verwachtte {ROOM_SIZE} karakters op rij {r}, kreeg {} ('{line}')",
+                "Verwachtte {expected_size} karakters op rij {r}, kreeg {} ('{line}')",
                 chars.len()
             ));
         }
-        grid[r].copy_from_slice(&chars);
+        grid.push(chars);
     }
     Ok(grid)
 }
 
-/// Parset het schematic-bestand (39 niet-lege regels per kamertype: 1 header + 19 + 19).
 pub fn parse_schematic(input: &str) -> Result<HashMap<char, RoomDef>, String> {
-    const BLOCK_LEN: usize = 1 + 2 * ROOM_SIZE;
-
     let lines: Vec<&str> = input
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
 
-    if lines.len() % BLOCK_LEN != 0 {
+    if lines.len() < 3 {
+        return Err("Input bevat te weinig regels".to_string());
+    }
+
+    let size = lines[1].chars().count();
+    let block_len = 1 + 2 * size;
+
+    if lines.len() % block_len != 0 {
         return Err(format!(
-            "Aantal niet-lege regels ({}) is geen veelvoud van {BLOCK_LEN}",
+            "Aantal niet-lege regels ({}) is geen veelvoud van {block_len}",
             lines.len()
         ));
     }
 
-    let mut rooms = HashMap::with_capacity(lines.len() / BLOCK_LEN);
+    let mut rooms = HashMap::with_capacity(lines.len() / block_len);
 
-    for chunk in lines.chunks_exact(BLOCK_LEN) {
+    for chunk in lines.chunks_exact(block_len) {
         let header = chunk[0];
         let name = header
             .strip_prefix("Room \"")
@@ -64,13 +65,14 @@ pub fn parse_schematic(input: &str) -> Result<HashMap<char, RoomDef>, String> {
             })
             .ok_or_else(|| format!("Ongeldige kamer-header: '{header}'"))?;
 
-        let recursive = parse_19x19(&chunk[1..=ROOM_SIZE])?;
-        let mundane = parse_19x19(&chunk[ROOM_SIZE + 1..BLOCK_LEN])?;
+        let recursive = parse_grid(&chunk[1..=size], size)?;
+        let mundane = parse_grid(&chunk[size + 1..block_len], size)?;
 
         rooms.insert(
             name,
             RoomDef {
                 name,
+                size,
                 recursive,
                 mundane,
             },
