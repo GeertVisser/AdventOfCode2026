@@ -1,5 +1,6 @@
 pub mod flood_fill;
 pub mod svg;
+pub mod pathfinding;
 
 pub use flood_fill::{bfs_paths, connected_components, flood_fill};
 pub use svg::{GridDirections, SvgCell, SvgGrid};

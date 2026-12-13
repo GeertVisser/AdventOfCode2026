@@ -1,8 +1,7 @@
 use crate::parser::RoomDef;
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use common::pathfinding::dijkstra_all;
+use std::collections::{HashMap, VecDeque};
 
-/// De 4 buitenmuren / deuropeningen van elke kamer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(usize)]
 pub enum Side {
@@ -16,11 +15,8 @@ impl Side {
     pub const ALL: [Side; 4] = [Side::North, Side::East, Side::South, Side::West];
 }
 
-/// Afstandsmatrix tussen de 4 deuren van één kamer op een bepaald expansieniveau.
-/// `dist[from][to]` = minimum aantal stappen van deuropening `from` naar deuropening `to`.
 pub type DoorMatrix = [[Option<u64>; 4]; 4];
 
-/// Vindt de unieke deuropening (`.`) op elke van de 4 buitenranden van een mundane room.
 fn find_mundane_doors(room: &RoomDef) -> Result<[(usize, usize); 4], String> {
     let n = room.size;
 
@@ -47,7 +43,6 @@ fn find_mundane_doors(room: &RoomDef) -> Result<[(usize, usize); 4], String> {
     Ok([north, east, south, west])
 }
 
-/// Niveau 0: berekent via BFS de 4x4 deur-afstanden voor een kamer in mundane mode.
 fn compute_mundane_matrix(room: &RoomDef) -> Result<DoorMatrix, String> {
     let n = room.size;
     let doors = find_mundane_doors(room)?;
@@ -85,8 +80,6 @@ fn compute_mundane_matrix(room: &RoomDef) -> Result<DoorMatrix, String> {
     Ok(matrix)
 }
 
-/// Niveau k -> k+1: berekent de 4x4 deur-afstanden voor `room` op basis van de matrices
-/// van zijn KxK sub-kamers op niveau k.
 fn lift_room_matrix(
     room: &RoomDef,
     prev_level: &HashMap<char, DoorMatrix>,
@@ -94,7 +87,6 @@ fn lift_room_matrix(
     let n = room.size;
     let mut matrix = [[None; 4]; 4];
 
-    // Haal voor elk vakje (r, c) de DoorMatrix van het bijbehorende sub-kamertype op
     let mut sub_matrices = vec![vec![&[[None; 4]; 4]; n]; n];
     for r in 0..n {
         for c in 0..n {
@@ -105,114 +97,77 @@ fn lift_room_matrix(
         }
     }
 
-    // Zoek in elke sub-kamer aan de buitenrand de exacte sub-kamer waar de buitendeur zit!
-    // Let op: op diepte > 0 zit de buitendeur van de grote kamer in de sub-kamer die op
-    // dezelfde relatieve positie langs de rand ligt als de mundane-deur van `room`!
-    // Wacht: nee! Elke sub-kamer heeft zelf maar 1 deur aan elke zijde, en langs de buitenrand
-    // zijn ALLE K sub-kamers van buiten bereikbaar (elk heeft immers 1 opening op zijn buitenmuur!).
-    // De start van de grote kamer is daarom elke buitendeur langs die rand (minimale afstand over alle K).
-
     for start_side in Side::ALL {
         let s_idx = start_side as usize;
 
-        // Knoop-index: (r * n + c) * 4 + side_idx
-        let total_nodes = n * n * 4;
-        let mut best = vec![u64::MAX; total_nodes];
-        let mut heap = BinaryHeap::new();
-
-        // Initialiseer alle K mogelijke ingangsdeuren langs `start_side` met afstand 0
-        for i in 0..n {
+        let starts = (0..n).map(|i| {
             let (sr, sc) = match start_side {
                 Side::North => (0, i),
                 Side::East => (i, n - 1),
                 Side::South => (n - 1, i),
                 Side::West => (i, 0),
             };
-            let node = (sr * n + sc) * 4 + s_idx;
-            best[node] = 0;
-            heap.push(Reverse((0u64, sr, sc, s_idx)));
-        }
+            ((sr, sc, s_idx), 0u64)
+        });
 
-        while let Some(Reverse((cost, r, c, side))) = heap.pop() {
-            let node = (r * n + c) * 4 + side;
-            if cost > best[node] {
-                continue;
-            }
+        let best = dijkstra_all(starts, |&(r, c, side)| {
+            let mut edges = Vec::with_capacity(5);
 
-            // 1. Binnen dezelfde sub-kamer (r, c) naar een van de andere 3 deuren lopen
+            // 1. Oversteek binnen dezelfde sub-kamer (r, c) naar de andere deuren
             let sub_mat = sub_matrices[r][c];
-            for next_side in 0..4 {
-                if let Some(internal_cost) = sub_mat[side][next_side] {
-                    let next_cost = cost + internal_cost;
-                    let next_node = (r * n + c) * 4 + next_side;
-                    if next_cost < best[next_node] {
-                        best[next_node] = next_cost;
-                        heap.push(Reverse((next_cost, r, c, next_side)));
-                    }
+            for (next_side, &maybe_cost) in sub_mat[side].iter().enumerate() {
+                if let Some(internal_cost) = maybe_cost {
+                    edges.push(((r, c, next_side), internal_cost));
                 }
             }
 
-            // 2. Door de huidige deur heen stappen naar de aangrenzende sub-kamer (kost 1 stap)
+            // 2. Door de deur naar de aangrenzende sub-kamer stappen (1 stap)
             let neighbor = match side {
-                0 if r > 0 => Some((r - 1, c, 2)),     // North -> South van (r-1, c)
-                1 if c + 1 < n => Some((r, c + 1, 3)), // East  -> West  van (r, c+1)
-                2 if r + 1 < n => Some((r + 1, c, 0)), // South -> North van (r+1, c)
-                3 if c > 0 => Some((r, c - 1, 1)),     // West  -> East  van (r, c-1)
+                0 if r > 0 => Some((r - 1, c, 2)),
+                1 if c + 1 < n => Some((r, c + 1, 3)),
+                2 if r + 1 < n => Some((r + 1, c, 0)),
+                3 if c > 0 => Some((r, c - 1, 1)),
                 _ => None,
             };
 
             if let Some((nr, nc, n_side)) = neighbor {
-                let next_cost = cost + 1;
-                let next_node = (nr * n + nc) * 4 + n_side;
-                if next_cost < best[next_node] {
-                    best[next_node] = next_cost;
-                    heap.push(Reverse((next_cost, nr, nc, n_side)));
-                }
+                edges.push(((nr, nc, n_side), 1));
             }
-        }
 
-        // Lees voor elke uitgangszijde de kortste afstand over alle K sub-kamers langs die rand
+            edges
+        });
+
         for end_side in Side::ALL {
             let e_idx = end_side as usize;
-            let mut min_exit = u64::MAX;
+            let min_exit = (0..n)
+                .filter_map(|i| {
+                    let (er, ec) = match end_side {
+                        Side::North => (0, i),
+                        Side::East => (i, n - 1),
+                        Side::South => (n - 1, i),
+                        Side::West => (i, 0),
+                    };
+                    best.get(&(er, ec, e_idx)).copied()
+                })
+                .min();
 
-            for i in 0..n {
-                let (er, ec) = match end_side {
-                    Side::North => (0, i),
-                    Side::East => (i, n - 1),
-                    Side::South => (n - 1, i),
-                    Side::West => (i, 0),
-                };
-                let node = (er * n + ec) * 4 + e_idx;
-                min_exit = min_exit.min(best[node]);
-            }
-
-            if min_exit < u64::MAX {
-                matrix[s_idx][e_idx] = Some(min_exit);
-            }
+            matrix[s_idx][e_idx] = min_exit;
         }
     }
 
     Ok(matrix)
 }
 
-/// Berekent het minimum aantal stappen van de linkerrand (West) naar de rechterrand (East)
-/// van `root_room` na `expansions` recursieve expansies (+ 1 mundane deployment).
-/// - `expansions == 0`: alleen `root_room` in recursive mode + mundane deploy (voorbeeld = 40)
-/// - `expansions == 8`: 8 recursieve expansies + mundane deploy (voorbeeld = 19_472_200)
 pub fn solve_shortest_crossing(
     rooms: &HashMap<char, RoomDef>,
     root_room: char,
     expansions: usize,
 ) -> Result<u64, String> {
-    // Niveau 0: mundane matrices voor alle kamertypes
     let mut current_level: HashMap<char, DoorMatrix> = HashMap::with_capacity(rooms.len());
     for (&name, room) in rooms {
         current_level.insert(name, compute_mundane_matrix(room)?);
     }
 
-    // Til `expansions + 1` keer op (1x voor de initiële recursive deployment van T,
-    // plus `expansions` keer voor de recursieve expansies)
     for _ in 0..=expansions {
         let mut next_level = HashMap::with_capacity(rooms.len());
         for (&name, room) in rooms {
