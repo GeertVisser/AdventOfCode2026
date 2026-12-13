@@ -248,3 +248,135 @@ pub fn find_shortest_path_depth1(
     path.reverse();
     Ok(path)
 }
+
+use common::pathfinding::dijkstra_shortest_path;
+
+/// Reconstrueert het macro-pad op de bovenste twee niveaus (`K^2 x K^2`, bijv. 361x361)
+/// voor `root_room` na `expansions` recursieve expansies (bijv. niveau 9).
+pub fn find_macro_path_top_two_levels(
+    rooms: &HashMap<char, RoomDef>,
+    root_room: char,
+    expansions: usize,
+) -> Result<Vec<(usize, usize)>, String> {
+    let mut levels: Vec<HashMap<char, DoorMatrix>> = Vec::with_capacity(expansions + 2);
+
+    let mut level0 = HashMap::with_capacity(rooms.len());
+    for (&name, room) in rooms {
+        level0.insert(name, compute_mundane_matrix(room)?);
+    }
+    levels.push(level0);
+
+    for _ in 0..=expansions {
+        let prev = levels.last().unwrap();
+        let mut next_level = HashMap::with_capacity(rooms.len());
+        for (&name, room) in rooms {
+            next_level.insert(name, lift_room_matrix(room, prev)?);
+        }
+        levels.push(next_level);
+    }
+
+    // Hulpfunctie om binnen elke willekeurige kamer op `level_idx` het pad van `in_side`
+    // naar `out_side` over zijn KxK sub-kamers op te vragen.
+    let trace_room = |room_char: char,
+                      level_idx: usize,
+                      start_filter: Option<(usize, usize, usize)>,
+                      in_side: usize,
+                      end_filter: Option<(usize, usize, usize)>,
+                      out_side: usize|
+     -> Result<Vec<(usize, usize, usize, usize)>, String> {
+        let room = rooms
+            .get(&room_char)
+            .ok_or_else(|| format!("Onbekende kamer '{room_char}'"))?;
+        let n = room.size;
+        let sub_level = &levels[level_idx - 1];
+
+        let starts: Vec<((usize, usize, usize), u64)> = if let Some(s) = start_filter {
+            vec![(s, 0)]
+        } else {
+            (0..n)
+                .map(|i| {
+                    let (sr, sc) = match in_side {
+                        0 => (0, i),
+                        1 => (i, n - 1),
+                        2 => (n - 1, i),
+                        _ => (i, 0),
+                    };
+                    ((sr, sc, in_side), 0)
+                })
+                .collect()
+        };
+
+        let (_, states) = dijkstra_shortest_path(
+            starts,
+            |&(r, c, side)| {
+                let mut edges = Vec::with_capacity(5);
+                let ch = room.recursive[r][c];
+                let sub_mat = &sub_level[&ch];
+                for (next_side, &maybe_cost) in sub_mat[side].iter().enumerate() {
+                    if let Some(cost) = maybe_cost {
+                        edges.push(((r, c, next_side), cost));
+                    }
+                }
+                let neighbor = match side {
+                    0 if r > 0 => Some((r - 1, c, 2)),
+                    1 if c + 1 < n => Some((r, c + 1, 3)),
+                    2 if r + 1 < n => Some((r + 1, c, 0)),
+                    3 if c > 0 => Some((r, c - 1, 1)),
+                    _ => None,
+                };
+                if let Some((nr, nc, n_side)) = neighbor {
+                    edges.push(((nr, nc, n_side), 1));
+                }
+                edges
+            },
+            |&(r, c, side)| {
+                if let Some(target) = end_filter {
+                    (r, c, side) == target
+                } else {
+                    side == out_side
+                        && match out_side {
+                            0 => r == 0,
+                            1 => c + 1 == n,
+                            2 => r + 1 == n,
+                            _ => c == 0,
+                        }
+                }
+            },
+        )
+        .ok_or_else(|| format!("Geen pad gevonden in kamer '{room_char}' op niveau {level_idx}"))?;
+
+        // Groepeer opeenvolgende (r, c, entry_side) en (r, c, exit_side) per bezochte sub-kamer
+        let mut visits = Vec::new();
+        let mut i = 0;
+        while i < states.len() {
+            let (r, c, entry_s) = states[i];
+            let mut exit_s = entry_s;
+            while i + 1 < states.len() && states[i + 1].0 == r && states[i + 1].1 == c {
+                i += 1;
+                exit_s = states[i].2;
+            }
+            visits.push((r, c, entry_s, exit_s));
+            i += 1;
+        }
+        Ok(visits)
+    };
+
+    let top_level = levels.len() - 1;
+    let k = rooms[&root_room].size;
+    let top_visits = trace_room(root_room, top_level, None, 3, None, 1)?;
+
+    // Vouw elke bezochte top-subkamer één niveau dieper uit naar het 361x361 macro-grid
+    let mut macro_coords = Vec::new();
+    for (tr, tc, entry_s, exit_s) in top_visits {
+        let sub_char = rooms[&root_room].recursive[tr][tc];
+        let sub_visits = trace_room(sub_char, top_level - 1, None, entry_s, None, exit_s)?;
+        for (sr, sc, _, _) in sub_visits {
+            let coord = (tr * k + sr, tc * k + sc);
+            if macro_coords.last() != Some(&coord) {
+                macro_coords.push(coord);
+            }
+        }
+    }
+
+    Ok(macro_coords)
+}

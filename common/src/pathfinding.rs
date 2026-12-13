@@ -118,3 +118,61 @@ where
 
     None
 }
+
+/// Zoekt het kortste pad én de totale kosten van `starts` naar het eerste knooppunt
+/// dat voldoet aan `is_goal`. Geeft `Some((totale_kosten, pad))` terug.
+pub fn dijkstra_shortest_path<N, F, I, G>(
+    starts: impl IntoIterator<Item = (N, u64)>,
+    mut neighbors: F,
+    mut is_goal: G,
+) -> Option<(u64, Vec<N>)>
+where
+    N: Eq + Hash + Clone,
+    F: FnMut(&N) -> I,
+    I: IntoIterator<Item = (N, u64)>,
+    G: FnMut(&N) -> bool,
+{
+    let mut best: HashMap<N, u64> = HashMap::new();
+    let mut parent: HashMap<N, N> = HashMap::new();
+    let mut heap = BinaryHeap::new();
+
+    for (start, cost) in starts {
+        let entry = best.entry(start.clone()).or_insert(u64::MAX);
+        if cost < *entry {
+            *entry = cost;
+            heap.push(State { cost, node: start });
+        }
+    }
+
+    while let Some(State { cost, node }) = heap.pop() {
+        if is_goal(&node) {
+            let mut path = vec![node.clone()];
+            let mut curr = &node;
+            while let Some(prev) = parent.get(curr) {
+                path.push(prev.clone());
+                curr = prev;
+            }
+            path.reverse();
+            return Some((cost, path));
+        }
+
+        if cost > *best.get(&node).unwrap_or(&u64::MAX) {
+            continue;
+        }
+
+        for (next_node, edge_cost) in neighbors(&node) {
+            let next_cost = cost.saturating_add(edge_cost);
+            let entry = best.entry(next_node.clone()).or_insert(u64::MAX);
+            if next_cost < *entry {
+                *entry = next_cost;
+                parent.insert(next_node.clone(), node.clone());
+                heap.push(State {
+                    cost: next_cost,
+                    node: next_node,
+                });
+            }
+        }
+    }
+
+    None
+}
